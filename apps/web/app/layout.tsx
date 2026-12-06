@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import "katex/dist/katex.min.css";
 import "./globals.css";
 import { OfflineBanner } from "@/components/offline-banner";
 import { SwRegister } from "@/components/sw-register";
@@ -28,13 +27,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <link
           rel="preload"
           href="/fonts/DocForgeInter-Regular.ttf"
-          as="font"
-          type="font/ttf"
-          crossOrigin="anonymous"
-        />
-        <link
-          rel="preload"
-          href="/fonts/DocForgeInter-Bold.ttf"
           as="font"
           type="font/ttf"
           crossOrigin="anonymous"

@@ -13,6 +13,7 @@
    ids, and heading slugs — so unresolved [#refs], unused/duplicate keys and
    duplicate labels are reported before they print as “??”. */
 import { create } from "zustand";
+import { fontInstalled } from "./font-probe";
 import { useDocStore } from "./store";
 
 export type LintSeverity = "error" | "warning";
@@ -22,45 +23,6 @@ export interface LintWarning {
   message: string;
   /** 1-based source line the warning points at (the panel's jump target). */
   line?: number;
-}
-
-/* ---------------- font probe — measured, not asked ----------------
-   Port of the classic fontInstalled: a probe string is laid out in the family
-   with a generic behind it; if the family resolves, the width moves. Three
-   generics with very different metrics are tried, because a face can happen to
-   match one exactly (Arial *is* sans-serif on Windows). No canvas (SSR, tests)
-   → every face counts as installed, exactly like the classic fallback. */
-let probe: ((name: string) => boolean) | null = null;
-function makeProbe(): (name: string) => boolean {
-  let ctx: CanvasRenderingContext2D | null = null;
-  try {
-    ctx = document.createElement("canvas").getContext("2d");
-  } catch {
-    ctx = null;
-  }
-  if (!ctx) return () => true;
-  const c = ctx;
-  const cache = new Map<string, boolean>();
-  const PROBE = "mmmmmmmmmmlliWWMMwi0Oo—“”";
-  const w = (font: string) => {
-    c.font = font;
-    return c.measureText(PROBE).width;
-  };
-  const GENERIC = ["monospace", "sans-serif", "serif"];
-  const base = GENERIC.map((g) => w(`72px ${g}`));
-  return (name) => {
-    const key = String(name || "");
-    const hit = cache.get(key);
-    if (hit != null) return hit;
-    const q = `"${key.replace(/["\\]/g, "")}"`;
-    const found = GENERIC.some((g, i) => w(`72px ${q}, ${g}`) !== base[i]);
-    cache.set(key, found);
-    return found;
-  };
-}
-function fontInstalled(name: string): boolean {
-  if (!probe) probe = makeProbe();
-  return probe(name);
 }
 
 /* Engine's slugify (packages/engine/src/util.ts), copied rather than imported —

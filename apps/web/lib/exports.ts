@@ -4,10 +4,19 @@
    the rendered .content clone in, a Blob out, with the docx library and the
    font bytes loaded lazily on first use. PDF rides the print route (the
    direct-PDF path is issue #9, §8.4). */
-import { loadDocCss, loadDocx, loadFontData, loadStudio } from "./bootstrap";
+import {
+  ensureHljs,
+  ensureKatex,
+  loadDocCss,
+  loadDocx,
+  loadFontData,
+  loadStudio,
+} from "./bootstrap";
 import { flushActiveLiveEdit } from "./live-edit";
 import type { PreviewController } from "./preview-controller";
+import { sanitizeRenderedHtml } from "./sanitize";
 import type { Settings } from "./settings";
+import { useDocStore } from "./store";
 
 function safeName(settings: Settings): string {
   return (
@@ -31,27 +40,49 @@ export async function exportDocx(
   settings: Settings,
   attachments: Record<string, unknown>,
 ): Promise<string> {
-  if (!controller.lastContentEl) throw new Error("Nothing rendered yet");
   flushActiveLiveEdit(); // pending manuscript edits reach the source before it exports
-  await Promise.all([loadDocx(), loadFontData(), loadStudio()]);
+  const liveState = useDocStore.getState();
+  const activeSettings = liveState.settings ?? settings;
+  const activeAtts = liveState.attachments ?? attachments;
+  await Promise.all([
+    controller.ensureFresh(liveState.source, activeSettings, activeAtts),
+    loadDocx(),
+    loadFontData(),
+    loadStudio(),
+    ensureKatex(),
+    ensureHljs(),
+  ]);
+  if (!controller.lastContentEl) throw new Error("Nothing rendered yet");
   const { api } = await import("@docforge/export-docx");
-  const blob = await api.DocxExport.build(controller.lastContentEl, settings as never, attachments);
-  const name = `${safeName(settings)}.docx`;
+  const blob = await api.DocxExport.build(
+    controller.lastContentEl,
+    activeSettings as never,
+    activeAtts,
+  );
+  const name = `${safeName(activeSettings)}.docx`;
   downloadBlob(blob, name);
   return name;
 }
 
-/** Print route: clear the preview zoom for true-size pages, print, restore. */
-export function exportPdf(controller: PreviewController, settings: Settings) {
+/** Print route: flush any queued render, temporarily clear zoom and apply
+    document title for browser "Save as PDF" filename, print, restore. */
+export async function exportPdf(controller: PreviewController, settings: Settings) {
+  flushActiveLiveEdit();
+  const liveState = useDocStore.getState();
+  const activeSettings = liveState.settings ?? settings;
+  await controller.ensureFresh(liveState.source, activeSettings, liveState.attachments);
   const deck = controller.deck;
   const prevZoom = deck.style.zoom;
   const prevTransform = deck.style.transform;
+  const prevTitle = document.title;
+  document.title = safeName(activeSettings);
   deck.style.zoom = "";
   deck.style.transform = "";
   const restore = () => {
+    document.title = prevTitle;
     deck.style.zoom = prevZoom;
     deck.style.transform = prevTransform;
-    controller.applyZoom(settings);
+    controller.applyZoom(useDocStore.getState().settings);
     window.removeEventListener("afterprint", restore);
   };
   window.addEventListener("afterprint", restore);
@@ -102,9 +133,15 @@ export async function buildStandaloneHtml(
   source: string,
   attachments: Record<string, unknown>,
 ): Promise<string> {
-  const [{ Engine }, docCss] = await Promise.all([loadStudio(), loadDocCss()]);
+  const [{ Engine }, docCss] = await Promise.all([
+    loadStudio(),
+    loadDocCss(),
+    ensureKatex(),
+    ensureHljs(),
+  ]);
   await loadFontData(); // fontFaceCss reads __FONT_DATA__; without it the faces are named, not carried
   const { doc } = Engine.render(source, settings, attachments as never);
+  sanitizeRenderedHtml(doc);
   const content = doc.querySelector(".content")?.innerHTML ?? doc.innerHTML;
   const title = (settings.title as string) || "Document";
   const author = (settings.author as string) || "";

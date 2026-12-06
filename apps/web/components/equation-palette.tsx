@@ -10,7 +10,7 @@ import type { EditorView } from "@codemirror/view";
    picker shows and what the page prints cannot drift apart. */
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { loadStudio } from "@/lib/bootstrap";
+import { ensureKatex } from "@/lib/bootstrap";
 import { insertSymbol, type MathSymbol, searchSymbols } from "@/lib/equation-palette";
 
 interface KatexLike {
@@ -55,10 +55,9 @@ export function EquationPalette({
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    loadStudio()
-      .then(() => {
-        const k = (globalThis as { katex?: KatexLike }).katex;
-        if (k) setKatex(k);
+    ensureKatex()
+      .then((k) => {
+        if (k) setKatex(k as KatexLike);
       })
       .catch(() => {
         /* the palette still works — the tiles just show their LaTeX */

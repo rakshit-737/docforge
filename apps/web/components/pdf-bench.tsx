@@ -36,7 +36,7 @@ import { PageTools, type PageToolsLib } from "@docforge/pdf-editor/page-tools";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ToastRack } from "@/components/find-bar";
 import { downloadBlob } from "@/lib/exports";
 import { toast } from "@/lib/find";
@@ -52,6 +52,8 @@ let pendingFile: File | null = null;
 let confirmDelegate: ((title: string, body: string) => Promise<boolean>) | null = null;
 let editorLoading: Promise<PdfEditorApi> | null = null;
 let editorApi: PdfEditorApi | null = null;
+let docChangeSubscribe: ((fn: ((count: number, name: string) => void) | null) => void) | null =
+  null;
 
 /** Hand-off from the studio's "edit in place" choice: stash the picked File,
     then navigate to /pdf — the bench opens it on mount. Client-side
@@ -64,21 +66,25 @@ export function stashBenchFile(f: File): void {
 
 async function ensurePdfJs(): Promise<void> {
   const g = globalThis as unknown as {
-    pdfjsLib?: unknown;
+    pdfjsLib?: { GlobalWorkerOptions: { workerSrc: string } };
+    pdfjsWorker?: { WorkerMessageHandler?: unknown };
     PdfImport?: { ensureLib(): Promise<unknown> };
   };
   if (!g.pdfjsLib) {
-    // Worker first, exactly like the classic loader: importing the worker
-    // module assigns globalThis.pdfjsWorker = { WorkerMessageHandler }, and
-    // with that handler present pdf.js takes the main-thread fake-worker
-    // path — no real Worker, no GlobalWorkerOptions.workerSrc needed.
-    await import("pdfjs-dist/build/pdf.worker.min.mjs");
-    g.pdfjsLib = await import("pdfjs-dist");
+    const pdfjs = (await import("pdfjs-dist")) as unknown as {
+      GlobalWorkerOptions: { workerSrc: string };
+    };
+    if (typeof Worker !== "undefined") {
+      pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+    } else {
+      const worker = (await import("pdfjs-dist/build/pdf.worker.min.mjs")) as unknown as {
+        WorkerMessageHandler?: unknown;
+      };
+      g.pdfjsWorker ??= { WorkerMessageHandler: worker.WorkerMessageHandler };
+      pdfjs.GlobalWorkerOptions.workerSrc = "";
+    }
+    g.pdfjsLib = pdfjs;
   }
-  // pdf-editor calls the classic PdfImport.ensureLib() global. Satisfy it
-  // with the npm copy — but never clobber the real importers global if the
-  // studio's import path installed it first (its ensureLib already prefers
-  // window.pdfjsLib, which is set above, so behaviour converges either way).
   g.PdfImport ??= { ensureLib: async () => g.pdfjsLib };
 }
 
@@ -104,6 +110,7 @@ function loadPdfEditor(): Promise<PdfEditorApi> {
         },
       };
       editorApi = mod.api;
+      docChangeSubscribe = mod.onDocChange;
       return mod.api;
     })();
     editorLoading.catch(() => {
@@ -158,13 +165,19 @@ function PageToolbar({ onReopened }: { onReopened: () => void }) {
   const [ranges, setRanges] = useState("");
   const mergeInput = useRef<HTMLInputElement>(null);
 
-  /* The deck is the package's DOM, so the strip watches it rather than being
-     told: every operation that changes the page set re-renders it. */
+  /* Subscribe directly to pdf-editor document changes — no polling needed. */
   useEffect(() => {
-    const tick = () => setCount(benchPageCount());
-    tick();
-    const id = window.setInterval(tick, 900);
-    return () => window.clearInterval(id);
+    let live = true;
+    setCount(benchPageCount());
+    void loadPdfEditor().then(() => {
+      if (!live) return;
+      setCount(benchPageCount());
+      docChangeSubscribe?.((n) => setCount(n));
+    });
+    return () => {
+      live = false;
+      docChangeSubscribe?.(null);
+    };
   }, []);
 
   const pages = Array.from({ length: count }, (_, i) => i);
@@ -524,6 +537,10 @@ const FOCUS_RING =
 const CANCEL_BTN = `inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-desk border border-line bg-tray px-3 text-[13px] text-ink transition-colors duration-[160ms] ease-out hover:border-rule active:translate-y-[0.5px] ${FOCUS_RING}`;
 const CONFIRM_BTN = `inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-desk border border-press-hover bg-press px-3 text-[13px] font-semibold text-press-ink transition-colors duration-[160ms] ease-out hover:bg-press-hover active:translate-y-[0.5px] ${FOCUS_RING}`;
 
+const BenchStyles = memo(function BenchStyles() {
+  return <style>{BENCH_CSS}</style>;
+});
+
 /* ---------------- the bench ---------------- */
 
 export function PdfBench() {
@@ -533,6 +550,8 @@ export function PdfBench() {
   const confirmResolve = useRef<((ok: boolean) => void) | null>(null);
 
   const [phase, setPhase] = useState<Phase>(() => (openDocName ? "open" : "empty"));
+  const phaseRef = useRef<Phase>(phase);
+  phaseRef.current = phase;
   const [exporting, setExporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [confirmBox, setConfirmBox] = useState<{ title: string; body: string } | null>(null);
@@ -576,35 +595,30 @@ export function PdfBench() {
   }, [askConfirm]);
 
   /* ---------------- open / export / leave ---------------- */
-  const openFile = useCallback(
-    async (f: File) => {
-      if (phase === "opening") return;
-      if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") {
-        toast("That's not a PDF — other formats import in the studio", "warn");
-        return;
-      }
-      setPhase("opening");
-      try {
-        const api = await loadPdfEditor();
-        await api.open(await f.arrayBuffer(), f.name);
-        openDocName = f.name;
-        syncToolAria("select"); // open() resets the package's tool to select
-        setPhase("open");
-        toast("Double-click any text to rewrite it — the layout stays exactly as printed");
-      } catch (err) {
-        console.error("[DocForge] pdf edit open failed", err);
-        toast(
-          err instanceof Error && err.message ? err.message : "Could not open that PDF",
-          "warn",
-        );
-        // open() closes any previous document before parsing the new one,
-        // so a failed open always lands back on the empty bench.
-        openDocName = null;
-        setPhase("empty");
-      }
-    },
-    [phase],
-  );
+  const openFile = useCallback(async (f: File) => {
+    if (phaseRef.current === "opening") return;
+    if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") {
+      toast("That's not a PDF — other formats import in the studio", "warn");
+      return;
+    }
+    phaseRef.current = "opening";
+    setPhase("opening");
+    try {
+      const api = await loadPdfEditor();
+      await api.open(await f.arrayBuffer(), f.name);
+      openDocName = f.name;
+      syncToolAria("select"); // open() resets the package's tool to select
+      phaseRef.current = "open";
+      setPhase("open");
+      toast("Double-click any text to rewrite it — the layout stays exactly as printed");
+    } catch (err) {
+      console.error("[DocForge] pdf edit open failed", err);
+      toast(err instanceof Error && err.message ? err.message : "Could not open that PDF", "warn");
+      openDocName = null;
+      phaseRef.current = "empty";
+      setPhase("empty");
+    }
+  }, []);
 
   const doExport = useCallback(async () => {
     setExporting(true);
@@ -691,7 +705,7 @@ export function PdfBench() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-shell="">
-      <style>{BENCH_CSS}</style>
+      <BenchStyles />
 
       {/* nameplate masthead — Back-to-studio, the wordmark, the bench kicker */}
       <header
@@ -711,8 +725,13 @@ export function PdfBench() {
         <span className="font-display text-xl font-bold tracking-tight text-ink">DocForge</span>
         <span className="border-l border-line pl-3 font-mono text-xs text-ink-2">PDF bench</span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <button type="button" className="btn-ghost" onClick={() => fileInput.current?.click()}>
-            Open PDF…
+          <button
+            type="button"
+            className="btn-ghost disabled:opacity-60"
+            disabled={phase === "opening"}
+            onClick={() => fileInput.current?.click()}
+          >
+            {phase === "opening" ? "Opening…" : "Open PDF…"}
           </button>
           {phase === "open" && (
             <button

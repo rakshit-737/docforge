@@ -301,42 +301,39 @@ export function ToastRack() {
   const toasts = useToastStore((s) => s.toasts);
   if (!toasts.length) return null;
   return (
-    <>
-      <style>{"@keyframes df-pop{from{transform:translateY(8px);opacity:0}}"}</style>
-      <div className="pointer-events-none fixed bottom-5 left-1/2 z-[80] flex -translate-x-1/2 flex-col items-center gap-2">
-        {toasts.map((t) => (
-          <output
-            key={t.id}
-            className={`max-w-[80vw] rounded-menu px-4 py-2 text-[13px] font-semibold shadow-(--elev-m) ${
-              t.kind === "warn" ? "bg-warn text-tray" : "bg-ink text-surface"
-            }`}
-            style={{
-              animation: "df-pop 160ms var(--ease)",
-              ...(t.leaving
-                ? {
-                    opacity: 0,
-                    transform: "translateY(6px)",
-                    transition: "opacity 0.3s ease-in, transform 0.3s ease-in",
-                  }
-                : null),
-            }}
-          >
-            {t.msg}
-            {t.action ? (
-              <button
-                type="button"
-                className="pointer-events-auto ml-3 underline underline-offset-2 hover:opacity-80"
-                onClick={() => {
-                  t.action?.onClick();
-                  useToastStore.getState().dismiss(t.id);
-                }}
-              >
-                {t.action.label}
-              </button>
-            ) : null}
-          </output>
-        ))}
-      </div>
-    </>
+    <div className="pointer-events-none fixed bottom-5 left-1/2 z-[80] flex -translate-x-1/2 flex-col items-center gap-2">
+      {toasts.map((t) => (
+        <output
+          key={t.id}
+          className={`max-w-[80vw] rounded-menu px-4 py-2 text-[13px] font-semibold shadow-(--elev-m) ${
+            t.kind === "warn" ? "bg-warn text-tray" : "bg-ink text-surface"
+          }`}
+          style={{
+            animation: "df-toast-in 160ms var(--ease)",
+            ...(t.leaving
+              ? {
+                  opacity: 0,
+                  transform: "translateY(6px)",
+                  transition: "opacity 0.3s ease-in, transform 0.3s ease-in",
+                }
+              : null),
+          }}
+        >
+          {t.msg}
+          {t.action ? (
+            <button
+              type="button"
+              className="pointer-events-auto ml-3 underline underline-offset-2 hover:opacity-80"
+              onClick={() => {
+                t.action?.onClick();
+                useToastStore.getState().dismiss(t.id);
+              }}
+            >
+              {t.action.label}
+            </button>
+          ) : null}
+        </output>
+      ))}
+    </div>
   );
 }

@@ -3,7 +3,15 @@
      public/fonts/*    — the embedded OFL cuts
      public/fonts.css  — @font-face over static URLs, mirroring engine.fontFaceCss()
    Runs before dev and build (predev/prebuild). */
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,23 +19,36 @@ const APP = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const REPO = resolve(APP, "..", "..");
 const PUB = join(APP, "public");
 
+function pkgFile(...parts) {
+  const local = join(APP, "node_modules", ...parts);
+  if (existsSync(local)) return local;
+  return join(REPO, "node_modules", ...parts);
+}
+
 mkdirSync(join(PUB, "fonts"), { recursive: true });
 copyFileSync(join(REPO, "src", "doc.css"), join(PUB, "doc.css"));
 
-/* Paged.js rides in as the prebuilt UMD (the same build the classic edition
-   inlines): its ESM source drags es5-ext "#" deep paths Turbopack mis-resolves,
-   and the package exports map hides dist/. Vendored copy, gitignored. */
+/* Paged.js rides in as the prebuilt minified UMD (the same build the classic
+   edition uses, 491 KB vs 900 KB unminified): its ESM source drags es5-ext
+   "#" deep paths Turbopack mis-resolves, and the package exports map hides
+   dist/. Vendored copy, gitignored. */
 mkdirSync(join(APP, "lib", "vendor"), { recursive: true });
-copyFileSync(
-  join(REPO, "node_modules", "pagedjs", "dist", "paged.js"),
-  join(APP, "lib", "vendor", "paged.cjs"),
-);
+const pagedMin = pkgFile("pagedjs", "dist", "paged.min.js");
+const pagedSrc = existsSync(pagedMin) ? pagedMin : pkgFile("pagedjs", "dist", "paged.js");
+copyFileSync(pagedSrc, join(APP, "lib", "vendor", "paged.cjs"));
+
+/* Copy pdf.js worker so the PDF bench and studio PDF import can run parsing
+   and page rasterization in a dedicated Web Worker instead of stalling the UI thread. */
+const pdfWorker = pkgFile("pdfjs-dist", "build", "pdf.worker.min.mjs");
+if (existsSync(pdfWorker)) {
+  copyFileSync(pdfWorker, join(PUB, "pdf.worker.min.mjs"));
+}
 
 /* KaTeX's stylesheet with every woff2 inlined — what the standalone-HTML
    export hands a reader who has never heard of DocForge (lib/exports.ts).
    The same move build.mjs makes for the single-file edition. */
 {
-  const katexDir = join(REPO, "node_modules", "katex", "dist");
+  const katexDir = pkgFile("katex", "dist");
   const css = readFileSync(join(katexDir, "katex.min.css"), "utf8").replace(
     /src:url\(fonts\/([A-Za-z0-9_-]+)\.woff2\)[^;}]*/g,
     (_m, name) =>
@@ -73,6 +94,17 @@ writeFileSync(join(PUB, "fonts.css"), css);
 
 /* Compile the service worker (Serwist as a runtime lib; the @serwist/next
    plugin is webpack-only and this app builds on Turbopack). */
+const revHash = createHash("sha256");
+for (const file of [
+  join(APP, "app", "sw.ts"),
+  join(APP, "package.json"),
+  join(PUB, "doc.css"),
+  join(PUB, "fonts.css"),
+]) {
+  revHash.update(readFileSync(file));
+}
+const swRev = revHash.digest("hex").slice(0, 10);
+
 const { buildSync } = await import("esbuild");
 buildSync({
   entryPoints: [join(APP, "app", "sw.ts")],
@@ -81,7 +113,8 @@ buildSync({
   format: "iife",
   platform: "browser",
   target: "es2022",
+  define: { __SW_REV__: JSON.stringify(swRev) },
   outfile: join(PUB, "sw.js"),
 });
 
-console.log("[sync-assets] doc.css, fonts/, fonts.css, sw.js staged");
+console.log(`[sync-assets] doc.css, fonts/, fonts.css, pdf.worker, sw.js (${swRev}) staged`);

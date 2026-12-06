@@ -19,22 +19,15 @@ declare global {
 
 async function boot(): Promise<StudioRuntime> {
   const g = globalThis as Record<string, unknown>;
-  /* marked/katex/hljs load here, not at module scope: bootstrap is imported
-     (transitively) by the whole shell, and a static import would park all
-     three in the first-paint chunk. Behind boot() they split out and parse
-     after the chrome is already on screen. hljs/lib/common is the same
-     36-language build the classic edition ships. */
-  const [{ marked }, katexMod, hljsMod] = await Promise.all([
-    import("marked"),
-    import("katex"),
-    import("highlight.js/lib/common"),
-  ]);
+  /* marked is needed at @docforge/engine import time because parse.ts registers
+     marked extensions synchronously; katex and hljs are resolved on demand in
+     render.ts only when a document contains equations or fenced code, then warmed
+     during idle time so initial boot parses less JavaScript and CSS. */
+  const { marked } = await import("marked");
   g.marked = marked;
-  g.katex = katexMod.default;
-  g.hljs = hljsMod.default;
-  /* Paged.js comes in as the prebuilt UMD dist — the same build the classic
-     edition inlines (vendored by sync-assets; the ESM source drags es5-ext
-     "#" deep paths Turbopack mis-resolves, and dist/ is unexported). */
+  /* Paged.js comes in as the prebuilt minified UMD dist — the same build the
+     classic edition uses (vendored by sync-assets; the ESM source drags
+     es5-ext "#" deep paths Turbopack mis-resolves, and dist/ is unexported). */
   const pagedMod = (await import("./vendor/paged.cjs")) as Record<string, unknown>;
   const Paged = (pagedMod.default ?? pagedMod ?? (g.Paged || g.PagedModule)) as typeof PagedTypes;
   g.Paged = Paged;
@@ -44,13 +37,77 @@ async function boot(): Promise<StudioRuntime> {
   return { Engine, Paged };
 }
 
-/** Idempotent studio boot — every consumer awaits the same promise. */
+/** Idempotent studio boot — clears failed caches on error so transient
+    glitches can be retried instead of permanently wedging the session. */
 export function loadStudio(): Promise<StudioRuntime> {
   if (typeof window === "undefined") {
     return Promise.reject(new Error("the studio boots in the browser only"));
   }
-  window.__DOCFORGE_RUNTIME__ ??= boot();
+  window.__DOCFORGE_RUNTIME__ ??= boot().catch((err) => {
+    window.__DOCFORGE_RUNTIME__ = undefined;
+    throw err;
+  });
   return window.__DOCFORGE_RUNTIME__;
+}
+
+let katexLoad: Promise<unknown> | null = null;
+/** Load KaTeX + its stylesheet lazily on first math block or palette open. */
+export function ensureKatex(): Promise<unknown> {
+  const g = globalThis as Record<string, unknown>;
+  if (g.katex) return Promise.resolve(g.katex);
+  katexLoad ??= Promise.all([import("katex"), import("katex/dist/katex.min.css")])
+    .then(([mod]) => {
+      g.katex = mod.default;
+      return g.katex;
+    })
+    .catch((err) => {
+      katexLoad = null;
+      throw err;
+    });
+  return katexLoad;
+}
+
+let hljsLoad: Promise<unknown> | null = null;
+/** Load highlight.js lazily on first fenced code block or export. */
+export function ensureHljs(): Promise<unknown> {
+  const g = globalThis as Record<string, unknown>;
+  if (g.hljs) return Promise.resolve(g.hljs);
+  hljsLoad ??= import("highlight.js/lib/common")
+    .then((mod) => {
+      g.hljs = mod.default;
+      return g.hljs;
+    })
+    .catch((err) => {
+      hljsLoad = null;
+      throw err;
+    });
+  return hljsLoad;
+}
+
+const RE_MAYBE_MATH = /\$|\\\[|\\\(|\$\$|\\\)/;
+const RE_MAYBE_CODE = /```|~~~/;
+
+/** Pre-load only the optional syntax processors needed for `source`. */
+export async function ensureSyntaxForSource(source: string): Promise<void> {
+  const pending: Promise<unknown>[] = [];
+  if (RE_MAYBE_MATH.test(source)) pending.push(ensureKatex());
+  if (RE_MAYBE_CODE.test(source)) pending.push(ensureHljs());
+  if (pending.length) await Promise.all(pending);
+}
+
+/** Warm KaTeX + hljs after first render settles so typing them later is instant. */
+export function warmSyntaxAssets(): void {
+  const run = () => {
+    void ensureKatex().catch(() => {});
+    void ensureHljs().catch(() => {});
+  };
+  if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+    (
+      window as Window & { requestIdleCallback(cb: () => void, opts?: { timeout: number }): number }
+    ).requestIdleCallback(run, { timeout: 2500 });
+  } else {
+    setTimeout(run, 1200);
+  }
 }
 
 /** The docx library is export-time freight — loaded when an export first runs. */
@@ -93,16 +150,24 @@ export function loadFontData(): Promise<Record<string, string>> {
     const g2 = globalThis as { __FONT_DATA__?: Record<string, string> };
     g2.__FONT_DATA__ = { ...(g2.__FONT_DATA__ ?? {}), ...out };
     return out;
-  })();
+  })().catch((err) => {
+    fontData = null;
+    throw err;
+  });
   return fontData;
 }
 
 /** src/doc.css is the product surface — served verbatim, fetched once. */
 let docCss: Promise<string> | null = null;
 export function loadDocCss(): Promise<string> {
-  docCss ??= fetch("/doc.css").then((r) => {
-    if (!r.ok) throw new Error("doc.css failed to load");
-    return r.text();
-  });
+  docCss ??= fetch("/doc.css")
+    .then((r) => {
+      if (!r.ok) throw new Error("doc.css failed to load");
+      return r.text();
+    })
+    .catch((err) => {
+      docCss = null;
+      throw err;
+    });
   return docCss;
 }

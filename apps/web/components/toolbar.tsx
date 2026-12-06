@@ -11,7 +11,7 @@ import type { Command, EditorView } from "@codemirror/view";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Toolbar from "@radix-ui/react-toolbar";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ImageTool } from "@/components/image-tool";
 import { loadStudio } from "@/lib/bootstrap";
 import {
@@ -52,6 +52,7 @@ import {
   toggleSup,
   toggleUnderline,
 } from "@/lib/editor-commands";
+import { fontInstalled } from "@/lib/font-probe";
 import { styleActiveSelection } from "@/lib/live-edit";
 import { userFaceEntries, useUserFonts } from "@/lib/user-fonts";
 
@@ -114,18 +115,20 @@ function useEdgeFade() {
 
 function Row({ children }: { children: ReactNode }) {
   const { ref, fade } = useEdgeFade();
-  const mask = `linear-gradient(to right, transparent 0, #000 ${fade.l ? "38px" : "0px"}, #000 calc(100% - ${fade.r ? "38px" : "0px"}), transparent 100%)`;
+  const scrolls = fade.l || fade.r;
+  const mask = scrolls
+    ? `linear-gradient(to right, transparent 0, #000 ${fade.l ? "38px" : "0px"}, #000 calc(100% - ${fade.r ? "38px" : "0px"}), transparent 100%)`
+    : undefined;
   /* A row that actually scrolls has to be reachable by keyboard, or its
      clipped end is unreachable without a mouse (axe: scrollable-region-
      focusable). It earns its tab stop only while it overflows — a row that
      fits adds none, which keeps ledger A4's one-stop strip intact. */
-  const scrolls = fade.l || fade.r;
   return (
     <div
       ref={ref}
       {...(scrolls ? { tabIndex: 0, role: "group", "aria-label": "Toolbar row, scrollable" } : {})}
       className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus [&::-webkit-scrollbar]:hidden"
-      style={{ WebkitMaskImage: mask, maskImage: mask }}
+      style={mask ? { WebkitMaskImage: mask, maskImage: mask } : undefined}
     >
       {children}
     </div>
@@ -483,41 +486,6 @@ const WORD_GROUPS: ReadonlyArray<readonly [WordFontKind, string]> = [
   ["display", "Word · Display & titling"],
 ];
 
-/* Is this family actually available to the renderer? document.fonts.check()
-   cannot answer that (Chromium says yes to every unknown name), so measure: a
-   probe string laid out in the family with a generic behind it moves in width
-   if the family resolves. Three generics with very different metrics, cached —
-   the classic fontInstalled, ported. */
-const fontInstalled = (() => {
-  const cache = new Map<string, boolean>();
-  const GENERIC = ["monospace", "sans-serif", "serif"];
-  const PROBE = "mmmmmmmmmmlliWWMMwi0Oo—“”";
-  let ctx: CanvasRenderingContext2D | null | undefined;
-  let base: number[] = [];
-  const width = (font: string): number => {
-    (ctx as CanvasRenderingContext2D).font = font;
-    return (ctx as CanvasRenderingContext2D).measureText(PROBE).width;
-  };
-  return (name: string): boolean => {
-    if (ctx === undefined) {
-      try {
-        ctx = document.createElement("canvas").getContext("2d");
-      } catch {
-        ctx = null;
-      }
-      if (ctx) base = GENERIC.map((g) => width(`72px ${g}`));
-    }
-    if (!ctx) return true;
-    const key = String(name || "");
-    const hit = cache.get(key);
-    if (hit !== undefined) return hit;
-    const q = `"${key.replace(/["\\]/g, "")}"`;
-    const found = GENERIC.some((g, i) => width(`72px ${q}, ${g}`) !== base[i]);
-    cache.set(key, found);
-    return found;
-  };
-})();
-
 /** Read the font catalogue off globalThis.Engine; if the studio has not booted
     yet, await the shared loadStudio() promise (idempotent) and read again. */
 function useFontCatalog(): FontCatalog | null {
@@ -555,13 +523,27 @@ const SEL =
   "text-ink-2 outline-none transition-colors duration-[160ms] ease-desk hover:text-ink " +
   "focus:border-press disabled:cursor-default disabled:opacity-55 pointer-coarse:h-9";
 
-function FontSelect({
+const FontSelect = memo(function FontSelect({
   catalog,
   onPick,
 }: {
   catalog: FontCatalog | null;
   onPick: (name: string) => void;
 }) {
+  const optionGroups = useMemo(() => {
+    if (!catalog) return null;
+    return WORD_GROUPS.map(([kind, glabel]) => ({
+      kind,
+      glabel,
+      items: catalog.words
+        .filter(([, k]) => k === kind)
+        .map(([name]) => ({
+          name,
+          label: `${name}${fontInstalled(name) ? "" : " · not on this device"}`,
+        })),
+    }));
+  }, [catalog]);
+
   return (
     <select
       aria-label="Typeface for the selected text"
@@ -585,23 +567,20 @@ function FontSelect({
               </option>
             ))}
           </optgroup>
-          {WORD_GROUPS.map(([kind, glabel]) => (
-            <optgroup key={kind} label={glabel}>
-              {catalog.words
-                .filter(([, k]) => k === kind)
-                .map(([name]) => (
-                  <option key={name} value={name}>
-                    {name}
-                    {fontInstalled(name) ? "" : " · not on this device"}
-                  </option>
-                ))}
+          {optionGroups?.map((g) => (
+            <optgroup key={g.kind} label={g.glabel}>
+              {g.items.map((it) => (
+                <option key={it.name} value={it.name}>
+                  {it.label}
+                </option>
+              ))}
             </optgroup>
           ))}
         </>
       ) : null}
     </select>
   );
-}
+});
 
 /* The classic size ladder, verbatim (src/js/main.js buildFontSelects). */
 const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48] as const;
@@ -713,6 +692,22 @@ export function FormatToolbar({
       return;
     pick(setTextSize(pt));
   };
+  const applyBg = (hex: string) => {
+    if (
+      styleActiveSelection({
+        tag: "span",
+        className: "dfspan",
+        data: { bg: hex.replace("#", "").toUpperCase() },
+        style: `background:${hex}`,
+      })
+    )
+      return;
+    pick(setTextBg(hex));
+  };
+  const applyTag = (tag: string, cmd: Command) => () => {
+    if (styleActiveSelection({ tag })) return;
+    pick(cmd);
+  };
 
   return (
     <Tooltip.Provider delayDuration={350} skipDelayDuration={500}>
@@ -736,25 +731,29 @@ export function FormatToolbar({
             </Tool>
           </Tray>
           <Tray label="Marks">
-            <Tool label="Bold" shortcut={`${MOD}B`} run={run(toggleBold)}>
+            <Tool label="Bold" shortcut={`${MOD}B`} run={applyTag("strong", toggleBold)}>
               <b className="font-bold">B</b>
             </Tool>
-            <Tool label="Italic" shortcut={`${MOD}I`} run={run(toggleItalic)}>
+            <Tool label="Italic" shortcut={`${MOD}I`} run={applyTag("em", toggleItalic)}>
               <i>I</i>
             </Tool>
-            <Tool label="Underline" shortcut={`${MOD}U`} run={run(toggleUnderline)}>
+            <Tool label="Underline" shortcut={`${MOD}U`} run={applyTag("u", toggleUnderline)}>
               <span style={{ textDecoration: "underline", textUnderlineOffset: 2 }}>U</span>
             </Tool>
-            <Tool label="Strikethrough" shortcut={`${MODSHIFT}X`} run={run(toggleStrike)}>
+            <Tool
+              label="Strikethrough"
+              shortcut={`${MODSHIFT}X`}
+              run={applyTag("del", toggleStrike)}
+            >
               <span style={{ textDecoration: "line-through" }}>S</span>
             </Tool>
-            <Tool label="Inline code" shortcut={`${MOD}E`} run={run(toggleCode)}>
+            <Tool label="Inline code" shortcut={`${MOD}E`} run={applyTag("code", toggleCode)}>
               {ic.code}
             </Tool>
-            <Tool label="Subscript" run={run(toggleSub)}>
+            <Tool label="Subscript" run={applyTag("sub", toggleSub)}>
               x₂
             </Tool>
-            <Tool label="Superscript" run={run(toggleSup)}>
+            <Tool label="Superscript" run={applyTag("sup", toggleSup)}>
               x²
             </Tool>
           </Tray>
@@ -781,7 +780,7 @@ export function FormatToolbar({
               glyph={bgGlyph}
               swatches={BG_SWATCHES}
               custom
-              onPick={(hex) => pick(setTextBg(hex))}
+              onPick={applyBg}
             />
             <Tool label="Change case (UPPER → lower → Title)" run={run(cycleCase)}>
               Aa
@@ -854,7 +853,7 @@ export function FormatToolbar({
             <Tool label="Screenshot placeholder" run={run(insertFigure)}>
               {ic.shot}
             </Tool>
-            <ImageTool view={view} />
+            <ImageTool view={view} insideToolbar />
           </Tray>
           <Tray label="Structure">
             <Tool label="Table of contents" run={run(insertToc)}>

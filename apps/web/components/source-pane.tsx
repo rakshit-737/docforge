@@ -11,7 +11,7 @@ import {
   isolateHistory,
 } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import { handleImagePaste } from "@/components/image-tool";
@@ -88,10 +88,11 @@ export function SourcePane({ viewRef }: { viewRef?: (v: EditorView | null) => vo
 
   useEffect(() => {
     if (!host.current) return;
+    const historyConf = new Compartment();
     const state = EditorState.create({
       doc: useDocStore.getState().source,
       extensions: [
-        history(),
+        historyConf.of(history()),
         markdown(),
         placeholder("Write here — plain text with the DocForge dialect."),
         /* Slash commands (§8.1): `/table 3x4`, `/figure`, `/callout warning`
@@ -213,12 +214,29 @@ export function SourcePane({ viewRef }: { viewRef?: (v: EditorView | null) => vo
     viewRef?.(v);
 
     const unsub = useDocStore.subscribe((s, prev) => {
-      if (s.source === prev.source || selfEdit.current) return;
-      if (v.state.doc.toString() === s.source) return;
-      /* A live-edit splice arrives as a minimal change so the editor keeps
-         its own caret, scroll and native history; the descriptor is verified
-         against the actual before/after strings, and template/project loads
-         and history restores still take the whole-replace path below. */
+      if (selfEdit.current) return;
+      const switchedDoc = s.docEpoch !== prev.docEpoch;
+      if (!switchedDoc && (s.source === prev.source || v.state.doc.toString() === s.source)) {
+        return;
+      }
+      /* Document loads/switches (restoreSession, switchTo, createDocument)
+         reset the CodeMirror history compartment and skip recording a transition
+         from "" so pressing Ctrl+Z right after boot never wipes the document. */
+      if (switchedDoc) {
+        if (v.state.doc.toString() !== s.source) {
+          v.dispatch({
+            changes: { from: 0, to: v.state.doc.length, insert: s.source },
+            effects: historyConf.reconfigure([]),
+            annotations: Transaction.addToHistory.of(false),
+          });
+        } else {
+          v.dispatch({ effects: historyConf.reconfigure([]) });
+        }
+        v.dispatch({ effects: historyConf.reconfigure(history()) });
+        return;
+      }
+      /* A live-edit or docHistory splice arrives as a minimal change so the
+         editor keeps its own caret and scroll. */
       const splice = consumeSplice();
       if (
         splice &&
@@ -229,10 +247,21 @@ export function SourcePane({ viewRef }: { viewRef?: (v: EditorView | null) => vo
         v.dispatch({ changes: { from: splice.from, to: splice.to, insert: splice.insert } });
         return;
       }
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s.source } });
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: s.source },
+        annotations: Transaction.addToHistory.of(false),
+      });
     });
 
+    let cancelled = false;
+    if (typeof document !== "undefined" && "fonts" in document) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) v.requestMeasure();
+      });
+    }
+
     return () => {
+      cancelled = true;
       unsub();
       viewRef?.(null);
       v.destroy();

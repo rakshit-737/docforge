@@ -63,15 +63,24 @@ export function OutlinePanel({
   useEffect(() => {
     if (!deck) {
       setEntries([]);
+      setFocusIdx(0);
       return;
     }
-    setEntries(readHeadings(deck));
-    setFocusIdx(0);
+    const next = readHeadings(deck);
+    setEntries(next);
+    setFocusIdx((cur) => (next.length ? Math.min(cur, next.length - 1) : 0));
   }, [deck, refreshKey]);
 
   const jump = (el: HTMLElement) => {
-    /* zoom (not transform) scales the deck, so rect maths stays truthful */
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const scroller = el.closest<HTMLElement>("[data-preview-scroll]");
+    if (scroller) {
+      const sRect = scroller.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const top = Math.max(0, scroller.scrollTop + (eRect.top - sRect.top) - 16);
+      scroller.scrollTo({ top, behavior: reduce ? "auto" : "smooth" });
+      return;
+    }
     el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
   };
 
@@ -97,40 +106,37 @@ export function OutlinePanel({
   };
 
   return (
-    <>
-      <style>{"@keyframes df-rise{from{transform:translateY(6px);opacity:0}}"}</style>
-      <nav
-        aria-label="Outline"
-        onKeyDown={listKeys}
-        style={{ animation: "df-rise var(--dur) var(--ease)" }}
-        className="absolute left-2 top-2 z-40 flex max-h-[calc(100%-24px)] w-70 flex-col overflow-hidden rounded-menu bg-tray p-1.5 shadow-(--elev-m)"
-      >
-        <div className="select-none border-b border-line px-2 pb-1 pt-0.5 font-mono text-[10.5px] text-ink-3">
-          outline
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {entries.length === 0 ? (
-            <div className="p-2 text-xs text-ink-3">No headings yet</div>
-          ) : (
-            entries.map((en, i) => (
-              <button
-                // biome-ignore lint/suspicious/noArrayIndexKey: deck order is the identity
-                key={i}
-                id={`df-ol-${i}`}
-                type="button"
-                tabIndex={i === focusIdx ? 0 : -1}
-                onFocus={() => setFocusIdx(i)}
-                onClick={() => jump(en.el)}
-                className={`block w-full truncate rounded-menu px-2 py-[5px] text-left hover:bg-line hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${
-                  LEVEL_CLASS[en.level] ?? LEVEL_CLASS[1]
-                }`}
-              >
-                {en.text}
-              </button>
-            ))
-          )}
-        </div>
-      </nav>
-    </>
+    <nav
+      aria-label="Outline"
+      onKeyDown={listKeys}
+      style={{ animation: "df-rise var(--dur) var(--ease)" }}
+      className="absolute left-2 top-2 z-40 flex max-h-[calc(100%-24px)] w-70 flex-col overflow-hidden rounded-menu bg-tray p-1.5 shadow-(--elev-m)"
+    >
+      <div className="select-none border-b border-line px-2 pb-1 pt-0.5 font-mono text-[10.5px] text-ink-3">
+        outline
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {entries.length === 0 ? (
+          <div className="p-2 text-xs text-ink-3">No headings yet</div>
+        ) : (
+          entries.map((en, i) => (
+            <button
+              // biome-ignore lint/suspicious/noArrayIndexKey: deck order is the identity
+              key={i}
+              id={`df-ol-${i}`}
+              type="button"
+              tabIndex={i === focusIdx ? 0 : -1}
+              onFocus={() => setFocusIdx(i)}
+              onClick={() => jump(en.el)}
+              className={`block w-full truncate rounded-menu px-2 py-[5px] text-left hover:bg-line hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${
+                LEVEL_CLASS[en.level] ?? LEVEL_CLASS[1]
+              }`}
+            >
+              {en.text}
+            </button>
+          ))
+        )}
+      </div>
+    </nav>
   );
 }

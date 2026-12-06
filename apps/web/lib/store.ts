@@ -25,18 +25,31 @@ export function consumeSplice(): SourceSplice | null {
   return s;
 }
 
+export type ChangeOrigin =
+  | "boot"
+  | "source"
+  | "live"
+  | "settings-text"
+  | "settings-instant"
+  | "attachment";
+
 export interface DocState {
   source: string;
   settings: Settings;
   attachments: Record<string, unknown>;
   /** True when the accent was picked by hand — theme switches stop following. */
   accentTouched: boolean;
-  setSource: (source: string) => void;
+  /** Monotonic document generation — increments ONLY on replaceDocument (load/switch). */
+  docEpoch: number;
+  lastChangeOrigin: ChangeOrigin;
+  dirtySeq: number;
+  setSource: (source: string, origin?: ChangeOrigin) => void;
   /** Live-edit write-back: equivalent to setSource on the spliced string, but
       records the change shape so the source pane can keep its own caret,
       scroll and native history (see consumeSplice). */
-  spliceSource: (from: number, to: number, insert: string) => void;
-  patchSettings: (patch: Partial<Settings>) => void;
+  spliceSource: (from: number, to: number, insert: string, origin?: ChangeOrigin) => void;
+  patchSettings: (patch: Partial<Settings>, origin?: ChangeOrigin) => void;
+  setAttachments: (attachments: Record<string, unknown>, origin?: ChangeOrigin) => void;
   replaceDocument: (doc: {
     source: string;
     settings: Settings;
@@ -49,13 +62,21 @@ export const useDocStore = create<DocState>((set) => ({
   settings: defaultSettings(),
   attachments: {},
   accentTouched: false,
-  setSource: (source) => set({ source }),
-  spliceSource: (from, to, insert) =>
+  docEpoch: 0,
+  lastChangeOrigin: "boot",
+  dirtySeq: 0,
+  setSource: (source, origin = "source") =>
+    set((s) =>
+      s.source === source ? s : { source, lastChangeOrigin: origin, dirtySeq: s.dirtySeq + 1 },
+    ),
+  spliceSource: (from, to, insert, origin = "live") =>
     set((s) => {
+      const next = s.source.slice(0, from) + insert + s.source.slice(to);
+      if (next === s.source) return s;
       pendingSplice = { from, to, insert };
-      return { source: s.source.slice(0, from) + insert + s.source.slice(to) };
+      return { source: next, lastChangeOrigin: origin, dirtySeq: s.dirtySeq + 1 };
     }),
-  patchSettings: (patch) =>
+  patchSettings: (patch, origin = "settings-instant") =>
     set((s) => {
       const next = { ...s.settings, ...patch };
       let accentTouched = s.accentTouched || "accent" in patch;
@@ -65,10 +86,35 @@ export const useDocStore = create<DocState>((set) => ({
         next.accent = THEME_ACCENT[next.theme] ?? next.accent;
         accentTouched = s.accentTouched;
       }
-      return { settings: next, accentTouched };
+      const unchanged =
+        accentTouched === s.accentTouched &&
+        (Object.keys(next) as (keyof Settings)[]).every((k) => Object.is(s.settings[k], next[k]));
+      if (unchanged) return s;
+      return {
+        settings: next,
+        accentTouched,
+        lastChangeOrigin: origin,
+        dirtySeq: s.dirtySeq + 1,
+      };
     }),
+  setAttachments: (attachments, origin = "attachment") =>
+    set((s) =>
+      s.attachments === attachments
+        ? s
+        : { attachments, lastChangeOrigin: origin, dirtySeq: s.dirtySeq + 1 },
+    ),
   replaceDocument: ({ source, settings, attachments }) =>
-    set({ source, settings, attachments: attachments ?? {}, accentTouched: false }),
+    set((s) => {
+      pendingSplice = null;
+      return {
+        source,
+        settings,
+        attachments: attachments ?? {},
+        accentTouched: false,
+        docEpoch: s.docEpoch + 1,
+        lastChangeOrigin: "boot",
+      };
+    }),
 }));
 
 export interface UiState {
@@ -78,10 +124,12 @@ export interface UiState {
   zoomPct: number;
   pageInfo: string;
   busy: boolean;
+  docBooted: boolean;
   toggleTheme: () => void;
   setZoom: (mode: "fit" | "man", val?: number) => void;
   setPageInfo: (s: string) => void;
   setBusy: (b: boolean) => void;
+  setDocBooted: (b: boolean) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -91,6 +139,7 @@ export const useUiStore = create<UiState>((set) => ({
   zoomPct: 100,
   pageInfo: "",
   busy: false,
+  docBooted: false,
   toggleTheme: () =>
     set((s) => {
       const theme = s.theme === "light" ? "dark" : "light";
@@ -104,4 +153,5 @@ export const useUiStore = create<UiState>((set) => ({
   setZoom: (zoomMode, zoomVal) => set((s) => ({ zoomMode, zoomVal: zoomVal ?? s.zoomVal })),
   setPageInfo: (pageInfo) => set({ pageInfo }),
   setBusy: (busy) => set({ busy }),
+  setDocBooted: (docBooted) => set({ docBooted }),
 }));

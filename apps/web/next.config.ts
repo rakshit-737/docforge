@@ -46,7 +46,20 @@ const nextConfig: NextConfig = {
     "@docforge/mathml-omml",
     "@docforge/pdf-editor",
   ],
+  images: { unoptimized: true },
+  experimental: {
+    optimizePackageImports: [
+      "@radix-ui/react-alert-dialog",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-tooltip",
+    ],
+  },
   async headers() {
+    const immutable = [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }];
+    const surfaceCache = [
+      { key: "Cache-Control", value: "public, max-age=3600, stale-while-revalidate=86400" },
+    ];
     return [
       {
         source: "/(.*)",
@@ -58,6 +71,12 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
         ],
       },
+      { source: "/fonts/:path*", headers: immutable },
+      { source: "/lettering/:path*", headers: immutable },
+      { source: "/doc.css", headers: surfaceCache },
+      { source: "/fonts.css", headers: surfaceCache },
+      { source: "/katex-inline.css", headers: surfaceCache },
+      { source: "/pdf.worker.min.mjs", headers: surfaceCache },
     ];
   },
 };

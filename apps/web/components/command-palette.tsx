@@ -20,7 +20,7 @@ export interface PaletteCommand {
 export function anyDialogOpen(): boolean {
   return (
     document.querySelector(
-      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+      '[role="dialog"][data-state="open"]:not([data-non-modal="true"]), [role="alertdialog"][data-state="open"]',
     ) !== null
   );
 }
@@ -89,12 +89,12 @@ export function CommandPalette({
     }
   }, [open]);
 
-  /* Refuse to stand over another sheet (belt to the shell's braces). */
+  /* Refuse to stand over another modal sheet (belt to the shell's braces). */
   useEffect(() => {
     if (!open) return;
     const others = Array.from(
       document.querySelectorAll(
-        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+        '[role="dialog"][data-state="open"]:not([data-non-modal="true"]), [role="alertdialog"][data-state="open"]',
       ),
     ).filter((el) => el !== contentRef.current);
     if (others.length) onOpenChange(false);

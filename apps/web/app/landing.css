@@ -4,35 +4,16 @@
    The landing is one engineering drawing set, printed as a
    cyanotype: the finished A4 page is the part being drawn, its
    margins and furniture are dimensioned in millimetres, and the
-   product's facts live in the title block. Lettering is ISO 3098
-   (osifont), the way every drawing sheet is lettered; the page
-   itself is set in the product's own document stylesheet (doc.css)
-   so what is drawn is what the studio prints.
+   product's facts live in the title block. The page itself is
+   set in the product's own document stylesheet (doc.css) so
+   what is drawn is what the studio prints.
 
    Every rule is nested under .sheet-root — the studio keeps the
    copy desk (globals.css), and nothing in this file reaches it.
-   Only @font-face and @keyframes sit at the top level, because
-   they must.
    ============================================================ */
 
-@font-face {
-  font-family: "Osifont";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("/lettering/osifont.ttf") format("truetype");
-}
-@font-face {
-  font-family: "Osifont";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("/lettering/osifont-italic.ttf") format("truetype");
-}
-
 .sheet-root {
-  /* the cyanotype: the coated sheet under the texture layers below reads
-     as #12397a on average; the coating varies a few percent either way */
+  /* the cyanotype ground with a lightweight blueprint vignette */
   --cy: #103474;
   --ln: #e7edf9;
   --ln-soft: rgba(231, 237, 249, 0.42);
@@ -43,25 +24,24 @@
   --stamp: #c8361f;
   --stamp-2: #a52a15;
   --body: "DocForge Inter", "DocForge Sans", "Segoe UI", system-ui, sans-serif;
-  --letter: "DocForge Montserrat", "DocForge Inter", "Osifont", sans-serif;
+  --letter: "DocForge Montserrat", "DocForge Inter", sans-serif;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  /* the drawing's zoom: 1 CSS px of the A4 page = 1 px at 96 dpi, scaled down to fit */
+  /* the drawing's scale: 1 CSS px of the A4 page = 1 px at 96 dpi, scaled down to fit */
   --pz: 0.48;
+  --dw: 1320px;
+  --dh: 1285px;
   --dim-fs: 26px;
   --dim-fs-2: 17px;
-  /* the print: uneven coating (large, slow) and paper tooth (fine), both as
-     white at a few percent over the ground */
-  --coat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='800'%3E%3Cfilter id='c' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.0035' numOctaves='3' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.1 0'/%3E%3C/filter%3E%3Crect width='800' height='800' filter='url(%23c)'/%3E%3C/svg%3E");
-  --tooth: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='t' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='1' seed='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.06 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23t)'/%3E%3C/svg%3E");
-  /* the stamp's ink density: a rubber stamp never inks evenly (90–98%) */
-  --ink-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.06' numOctaves='3' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.16 0.86'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23m)'/%3E%3C/svg%3E");
 
-  background: var(--cy);
-  background-image: var(--tooth), var(--coat);
+  background-color: var(--cy);
+  background-image:
+    radial-gradient(ellipse 85% 55% at 50% 18%, rgba(255, 255, 255, 0.06), transparent 72%),
+    radial-gradient(ellipse 75% 55% at 50% 78%, rgba(4, 14, 40, 0.18), transparent 76%);
   color: var(--tx);
   font-family: var(--body);
   font-size: 15px;
   line-height: 1.45;
+  overflow-x: clip;
 
   @media (max-width: 1366px) {
     & {
@@ -325,12 +305,21 @@
   }
 
   /* ---------- the drawing ---------- */
-  .drawing {
+  .drawing-box {
     position: relative;
+    width: calc(var(--dw) * var(--pz));
+    height: calc(var(--dh) * var(--pz));
+    flex: none;
+    overflow: hidden;
+  }
+  .drawing {
+    position: absolute;
+    top: 0;
+    left: 0;
     width: 1320px;
     height: 1285px;
-    zoom: var(--pz);
-    flex: none;
+    transform: scale(var(--pz));
+    transform-origin: top left;
   }
   .dims {
     position: absolute;
@@ -557,19 +546,23 @@
   .stamp-ink {
     display: block;
     padding: 13px 22px 12px;
-    background: var(--ink);
+    background-color: var(--ink);
+    background-image: linear-gradient(
+      108deg,
+      rgba(255, 255, 255, 0.08) 0%,
+      transparent 34%,
+      rgba(0, 0, 0, 0.07) 68%,
+      transparent 100%
+    );
+    border-radius: 1.5px;
     font-size: 16px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     line-height: 1;
     box-shadow:
       inset 0 0 0 4px var(--ink),
-      inset 0 0 0 5.5px rgba(255, 255, 255, 0.9);
-    filter: url("#ink-rough");
-    -webkit-mask-image: var(--ink-mask);
-    mask-image: var(--ink-mask);
-    -webkit-mask-size: 200px 200px;
-    mask-size: 200px 200px;
+      inset 0 0 0 5.5px rgba(255, 255, 255, 0.9),
+      0 2px 6px rgba(6, 18, 48, 0.28);
     transition: background-color 160ms var(--ease);
   }
   .stamp:hover {
@@ -581,6 +574,10 @@
   }
   .tb .stampcell .stamp {
     margin: auto;
+  }
+
+  .detail {
+    scroll-margin-top: 24px;
   }
 
   /* ---------- sheets 2 and 3 ---------- */
@@ -695,6 +692,8 @@
   }
   .print .paper {
     width: 100%;
+    min-width: 0;
+    overflow-x: auto;
     background: #fff;
     color: #1c2128;
     padding: 18px 22px;
@@ -886,6 +885,7 @@
          the page and its dimensions, clipped from the same 1320 px canvas
          so every line stays registered to the page */
       --pz: 0.31;
+      --dw: 1000px;
       --dim-fs: 40px;
       --dim-fs-2: 30px;
     }
@@ -923,10 +923,6 @@
     .sheet-body {
       padding: 18px 12px 14px;
       gap: 22px;
-    }
-    .drawing {
-      width: 1000px;
-      overflow: hidden;
     }
     .dims .callouts {
       display: none;

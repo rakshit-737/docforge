@@ -17,68 +17,139 @@
    intercepts — goes through THIS store history: the app-level history is
    the single truth for cross-pane edits, as in the classic build.
    ============================================================ */
-import { useDocStore } from "./store";
+import { activeDocId } from "./persistence";
+import { type SourceSplice, useDocStore } from "./store";
 
 const GROUP_MS = 900;
 const CAP = 150;
 
-class DocHistory {
-  private stack: string[] = [];
-  private idx = -1;
-  private t = 0;
+interface HistoryStack {
+  stack: string[];
+  idx: number;
+  t: number;
+}
 
-  /** The classic recordSource — called on every real source change
-      (the web equivalent of recordSource-in-markDirty). */
-  record(source: string): void {
-    if (this.idx >= 0 && this.stack[this.idx] === source) return;
+/** Minimal single-range splice converting `before` into `after`. */
+export function diffSplice(before: string, after: string): SourceSplice {
+  let start = 0;
+  const minLen = Math.min(before.length, after.length);
+  while (start < minLen && before.charCodeAt(start) === after.charCodeAt(start)) {
+    start++;
+  }
+  let endBefore = before.length;
+  let endAfter = after.length;
+  while (
+    endBefore > start &&
+    endAfter > start &&
+    before.charCodeAt(endBefore - 1) === after.charCodeAt(endAfter - 1)
+  ) {
+    endBefore--;
+    endAfter--;
+  }
+  return {
+    from: start,
+    to: endBefore,
+    insert: after.slice(start, endAfter),
+  };
+}
+
+class DocHistory {
+  private stacks = new Map<string, HistoryStack>();
+
+  private stackFor(docId: string): HistoryStack {
+    let entry = this.stacks.get(docId);
+    if (!entry) {
+      entry = { stack: [], idx: -1, t: 0 };
+      this.stacks.set(docId, entry);
+    }
+    return entry;
+  }
+
+  /** Record a source snapshot for the given (or currently active) document. */
+  record(source: string, docId = activeDocId()): void {
+    const entry = this.stackFor(docId);
+    if (entry.idx >= 0 && entry.stack[entry.idx] === source) return;
     const now = Date.now();
-    if (this.idx >= 0 && now - this.t < GROUP_MS) {
-      this.stack[this.idx] = source; // amend the open entry
+    if (entry.idx >= 0 && now - entry.t < GROUP_MS) {
+      entry.stack[entry.idx] = source; // amend the open entry
     } else {
-      this.stack.length = ++this.idx; // truncate any redo tail
-      this.stack.push(source);
-      if (this.stack.length > CAP) {
-        this.stack.shift();
-        this.idx--;
+      entry.stack.length = ++entry.idx; // truncate any redo tail
+      entry.stack.push(source);
+      if (entry.stack.length > CAP) {
+        entry.stack.shift();
+        entry.idx--;
       }
     }
-    this.t = now;
+    entry.t = now;
   }
 
-  /** The classic applyHistory: restore the source only. The store change
-      fans out on its own — the source pane replaces its document, the deck
-      schedules a recompose — and record() sees an equal snapshot, so the
-      restore itself never mints history. */
+  /** Reset a document's history stack cleanly to a freshly loaded base snapshot. */
+  reset(source: string, docId = activeDocId()): void {
+    this.stacks.set(docId, { stack: [source], idx: 0, t: 0 });
+  }
+
+  clear(docId: string): void {
+    this.stacks.delete(docId);
+  }
+
+  clearAll(): void {
+    this.stacks.clear();
+  }
+
   private apply(src: string): void {
-    useDocStore.getState().setSource(src);
+    const cur = useDocStore.getState().source;
+    if (cur === src) return;
+    const { from, to, insert } = diffSplice(cur, src);
+    useDocStore.getState().spliceSource(from, to, insert, "source");
   }
 
-  undo(): void {
-    if (this.idx > 0) {
-      this.t = 0;
-      this.apply(this.stack[--this.idx]!);
-    }
+  undo(docId = activeDocId()): void {
+    const entry = this.stacks.get(docId);
+    if (!entry || entry.idx <= 0) return;
+    const prev = entry.stack[--entry.idx];
+    if (prev === undefined) return;
+    entry.t = 0;
+    this.apply(prev);
   }
 
-  redo(): void {
-    if (this.idx < this.stack.length - 1) {
-      this.t = 0;
-      this.apply(this.stack[++this.idx]!);
-    }
+  redo(docId = activeDocId()): void {
+    const entry = this.stacks.get(docId);
+    if (!entry || entry.idx >= entry.stack.length - 1) return;
+    const next = entry.stack[++entry.idx];
+    if (next === undefined) return;
+    entry.t = 0;
+    this.apply(next);
   }
 
-  /** Seed with the current source and record every subsequent source change.
-      Returns the unsubscribe. Safe to attach twice (StrictMode double-mount):
-      the equality guard makes the second recording a no-op. */
+  /** Seed with the current source (unless still at unbooted empty epoch 0) and
+      record subsequent edits scoped per document id. */
   attach(): () => void {
-    this.record(useDocStore.getState().source);
+    const initial = useDocStore.getState();
+    if (initial.docEpoch > 0 || initial.source.length > 0) {
+      this.record(initial.source);
+    }
     return useDocStore.subscribe((s, prev) => {
+      if (s.docEpoch !== prev.docEpoch) {
+        const id = activeDocId();
+        const existing = this.stacks.get(id);
+        if (
+          !existing ||
+          (existing.stack.length === 1 && existing.stack[0] === "" && prev.docEpoch === 0)
+        ) {
+          this.reset(s.source, id);
+        } else {
+          existing.t = 0;
+          if (existing.stack[existing.idx] !== s.source) {
+            this.record(s.source, id);
+          }
+        }
+        return;
+      }
       if (s.source === prev.source) return;
       this.record(s.source);
     });
   }
 }
 
-/** The single document history — module-lived, so it survives remounts of
-    the deck the way the classic closure survived re-renders. */
+/** Scoped document history — survives component remounts cleanly. */
 export const docHistory = new DocHistory();

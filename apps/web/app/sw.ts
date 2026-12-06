@@ -9,6 +9,13 @@
 import { CacheFirst, NetworkFirst, Serwist, StaleWhileRevalidate } from "serwist";
 
 declare const self: ServiceWorkerGlobalScope;
+declare const __SW_REV__: string | undefined;
+
+const REV = typeof __SW_REV__ === "string" ? __SW_REV__ : "dev";
+const PAGES_CACHE = `docforge-pages-${REV}`;
+const SURFACE_CACHE = `docforge-surface-${REV}`;
+const BUILD_CACHE = "docforge-build";
+const FONT_CACHE = "docforge-fonts";
 
 const serwist = new Serwist({
   skipWaiting: true,
@@ -16,26 +23,50 @@ const serwist = new Serwist({
   navigationPreload: true,
   runtimeCaching: [
     {
-      // pages: fresh when the wire is up, cached when it is cut
+      // pages: fresh when the wire is up, cached quickly when flaky or cut
       matcher: ({ request }) => request.mode === "navigate",
-      handler: new NetworkFirst({ cacheName: "docforge-pages", networkTimeoutSeconds: 4 }),
+      handler: new NetworkFirst({ cacheName: PAGES_CACHE, networkTimeoutSeconds: 1.5 }),
     },
     {
       // hashed build assets are immutable
       matcher: ({ url }) => url.pathname.startsWith("/_next/static/"),
-      handler: new CacheFirst({ cacheName: "docforge-build" }),
+      handler: new CacheFirst({ cacheName: BUILD_CACHE }),
     },
     {
       // the embedded faces — immutable cuts
       matcher: ({ url }) => url.pathname.startsWith("/fonts/"),
-      handler: new CacheFirst({ cacheName: "docforge-fonts" }),
+      handler: new CacheFirst({ cacheName: FONT_CACHE }),
     },
     {
-      // everything else same-origin (doc.css, fonts.css, icons, manifest)
+      // everything else same-origin (doc.css, fonts.css, icons, manifest, pdf worker)
       matcher: ({ url }) => url.origin === self.location.origin,
-      handler: new StaleWhileRevalidate({ cacheName: "docforge-surface" }),
+      handler: new StaleWhileRevalidate({ cacheName: SURFACE_CACHE }),
     },
   ],
+});
+
+self.addEventListener("install", (event) => {
+  const warm = async (cacheName: string, urls: string[]) => {
+    const cache = await caches.open(cacheName);
+    await Promise.allSettled(urls.map((u) => cache.add(u)));
+  };
+  event.waitUntil(
+    Promise.all([
+      warm(PAGES_CACHE, ["/studio", "/pdf"]),
+      warm(SURFACE_CACHE, ["/doc.css", "/fonts.css", "/katex-inline.css"]),
+      warm(FONT_CACHE, ["/fonts/DocForgeInter-Regular.ttf", "/fonts/DocForgeMono-Regular.ttf"]),
+    ]).catch(() => undefined),
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  const keep = new Set([PAGES_CACHE, SURFACE_CACHE, BUILD_CACHE, FONT_CACHE]);
+  event.waitUntil(
+    caches
+      .keys()
+      .then((names) => Promise.all(names.filter((n) => !keep.has(n)).map((n) => caches.delete(n))))
+      .catch(() => undefined),
+  );
 });
 
 serwist.addEventListeners();

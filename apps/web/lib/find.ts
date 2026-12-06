@@ -46,18 +46,30 @@ interface ToastState {
 }
 
 let toastSeq = 0;
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>[]>();
+
 export const useToastStore = create<ToastState>((set, get) => ({
   toasts: [],
   push: (msg, kind = "info", ms = 3400, action) => {
     const id = ++toastSeq;
     set((s) => ({ toasts: [...s.toasts, { id, msg, kind, leaving: false, action }] }));
     // the slip is laid down, held, then taken away — exits faster than entrances
-    setTimeout(() => {
+    const t1 = setTimeout(() => {
       set((s) => ({ toasts: s.toasts.map((t) => (t.id === id ? { ...t, leaving: true } : t)) }));
-      setTimeout(() => get().dismiss(id), 400);
+      const t2 = setTimeout(() => get().dismiss(id), 400);
+      const list = toastTimers.get(id);
+      if (list) list.push(t2);
     }, ms);
+    toastTimers.set(id, [t1]);
   },
-  dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  dismiss: (id) => {
+    const timers = toastTimers.get(id);
+    if (timers) {
+      for (const t of timers) clearTimeout(t);
+      toastTimers.delete(id);
+    }
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
 }));
 
 /** `toast(msg, kind?, ms?, action?)` — the classic signature plus an optional action. */
@@ -166,21 +178,49 @@ export function ensureFindConfigured(view: EditorView): void {
 /** Counting stops here so a pathological regex can't hang the bar. */
 export const MATCH_CAP = 9999;
 
+let cachedReadoutKey: {
+  doc: EditorState["doc"];
+  query: SearchQuery;
+  ranges: Array<[number, number]>;
+} | null = null;
+
 /** "3 of 14" when a match is selected · "14 matches" otherwise · "0 matches" ·
-    "bad pattern" for an invalid regex · "" for an empty query. */
+    "bad pattern" for an invalid regex · "" for an empty query. Cached against
+    `(state.doc, query)` so cursor moves match in O(log M) without rescanning. */
 export function computeReadout(state: EditorState): string {
   const q = getSearchQuery(state);
   if (!q.search) return "";
   if (!q.valid) return "bad pattern";
-  const sel = state.selection.main;
-  let m = 0;
-  let n = 0;
-  const cursor = q.getCursor(state);
-  for (let step = cursor.next(); !step.done && m < MATCH_CAP; step = cursor.next()) {
-    m++;
-    if (step.value.from === sel.from && step.value.to === sel.to) n = m;
+
+  let ranges: Array<[number, number]>;
+  if (cachedReadoutKey && cachedReadoutKey.doc === state.doc && q.eq(cachedReadoutKey.query)) {
+    ranges = cachedReadoutKey.ranges;
+  } else {
+    ranges = [];
+    const cursor = q.getCursor(state);
+    for (let step = cursor.next(); !step.done && ranges.length < MATCH_CAP; step = cursor.next()) {
+      ranges.push([step.value.from, step.value.to]);
+    }
+    cachedReadoutKey = { doc: state.doc, query: q, ranges };
   }
+
+  const m = ranges.length;
   if (!m) return "0 matches";
+  const sel = state.selection.main;
+  let n = 0;
+  let lo = 0;
+  let hi = m - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const item = ranges[mid];
+    if (!item) break;
+    if (item[0] < sel.from) lo = mid + 1;
+    else if (item[0] > sel.from) hi = mid - 1;
+    else {
+      if (item[1] === sel.to) n = mid + 1;
+      break;
+    }
+  }
   const cap = m >= MATCH_CAP ? "+" : "";
   if (n) return `${n} of ${m}${cap}`;
   return `${m}${cap} match${m === 1 ? "" : "es"}`;
