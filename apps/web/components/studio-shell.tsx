@@ -3,9 +3,10 @@
    galley, the stone, settings drawer, templates, find, palette, outline,
    help, toasts, persistence and the ports of exit. */
 import { EditorView } from "@codemirror/view";
+import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { captionForFile, insertFigure, processImageFile } from "@/lib/attachments";
 import { importReport, mergeDefinitions } from "@/lib/bibliography";
 import { downloadBlob, exportDocx, exportHtml, exportPdf } from "@/lib/exports";
@@ -50,6 +51,96 @@ import { VersionPanel } from "./version-panel";
 import { WritingMeter } from "./writing-meter";
 import { ZoomCluster } from "./zoom-cluster";
 
+const SPLIT_KEY = "docforge.split";
+const MIN_SPLIT = 22;
+const MAX_SPLIT = 65;
+const clampSplit = (v: number) => Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, Math.round(v * 10) / 10));
+
+function MastheadTitle() {
+  const title = useDocStore((s) => s.settings.title);
+  return (
+    <button
+      type="button"
+      className="min-w-0 max-w-64 truncate text-[13px] text-ink-2 hover:text-ink"
+      title="Edit title and cover fields"
+      onClick={() => useSettingsDrawer.getState().openDrawer("title")}
+    >
+      {(title as string) || "Untitled document"}
+    </button>
+  );
+}
+
+function MastheadSettingsButton() {
+  const settingsOpen = useSettingsDrawer((s) => s.open);
+  return (
+    <button
+      type="button"
+      className="btn-quiet"
+      aria-expanded={settingsOpen}
+      onClick={() => useSettingsDrawer.getState().toggle()}
+    >
+      Settings
+    </button>
+  );
+}
+
+function MastheadThemeButton() {
+  const theme = useUiStore((s) => s.theme);
+  const toggleTheme = useUiStore((s) => s.toggleTheme);
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      className="btn-quiet"
+      aria-pressed={theme === "dark"}
+    >
+      {theme === "dark" ? "Day desk" : "Night shift"}
+    </button>
+  );
+}
+
+function PageStatus() {
+  const pageInfo = useUiStore((s) => s.pageInfo);
+  const busy = useUiStore((s) => s.busy);
+  return (
+    <output aria-live="polite" className="tabular-nums">
+      {busy && !pageInfo ? "composing…" : pageInfo || "—"}
+    </output>
+  );
+}
+
+function MobileTabs() {
+  const mobilePane = useMobilePane((s) => s.pane);
+  return (
+    <fieldset data-mobile-tabs="" className="m-0 border-0 p-0" aria-label="Pane">
+      <button
+        type="button"
+        aria-pressed={mobilePane === "source"}
+        onClick={() => useMobilePane.getState().setPane("source")}
+      >
+        Source
+      </button>
+      <button
+        type="button"
+        aria-pressed={mobilePane === "preview"}
+        onClick={() => useMobilePane.getState().setPane("preview")}
+      >
+        Preview
+      </button>
+    </fieldset>
+  );
+}
+
+function FooterZoom({ onStep, onFit }: { onStep: (delta: number) => void; onFit: () => void }) {
+  const zoomPct = useUiStore((s) => s.zoomPct);
+  return <ZoomCluster pct={zoomPct} onStep={onStep} onFit={onFit} />;
+}
+
+function OutlineDrawer({ deck, onClose }: { deck: HTMLElement | null; onClose: () => void }) {
+  const renderTick = useRenderTick((s) => s.tick);
+  return <OutlinePanel deck={deck} refreshKey={renderTick} onClose={onClose} />;
+}
+
 export function StudioShell() {
   const [view, setView] = useState<EditorView | null>(null);
   const [controller, setController] = useState<PreviewController | null>(null);
@@ -65,55 +156,28 @@ export function StudioShell() {
      Save would overwrite; that module stays the single source of truth. */
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [splitPct, setSplitPct] = useState(42);
+  const [draggingSplit, setDraggingSplit] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const deskRef = useRef<HTMLElement>(null);
   const router = useRouter();
 
-  const pageInfo = useUiStore((s) => s.pageInfo);
-  const busy = useUiStore((s) => s.busy);
-  const theme = useUiStore((s) => s.theme);
-  const toggleTheme = useUiStore((s) => s.toggleTheme);
-  const zoomPct = useUiStore((s) => s.zoomPct);
-  const title = useDocStore((s) => s.settings.title);
   const findOpen = useFindStore((s) => s.open);
-  const renderTick = useRenderTick((s) => s.tick);
-  const settingsOpen = useSettingsDrawer((s) => s.open);
-  const mobilePane = useMobilePane((s) => s.pane);
-  const focusOn = useFocusMode((s) => s.on);
 
-  /* ---------------- boot: restore the last session, arm autosave ---------------- */
+  /* ---------------- boot: coordinated single startup before first compose ---------------- */
   useEffect(() => {
-    let disarm = () => {};
-    /* The reader's own typefaces register before the first compose, so a
-       document set in one is drawn in it from the first paint (§8.2). */
-    void useUserFonts.getState().refresh();
-    /* …and the desk comes back to the document they left open (§8.1). This
-       must land before restoreSession reads a slot. */
-    adoptRememberedDocument();
-    (async () => {
-      const restored = await restoreSession();
-      if (!restored && !useDocStore.getState().source) {
-        const t = resolveTemplate("welcome");
-        useDocStore.getState().replaceDocument({ source: t.source, settings: t.settings });
-      }
-      void useWorkspace.getState().refresh();
-      disarm = armAutosave((at) =>
-        setSavedStamp(new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
-      );
-      /* The timeline arms with autosave: autosave keeps the current state,
-         version history keeps the road back to the earlier ones (§8.1). */
-      const disarmVersions = armVersionSnapshots();
-      const autosaveOnly = disarm;
-      disarm = () => {
-        autosaveOnly();
-        disarmVersions();
-      };
-    })();
+    try {
+      const savedSplit = Number(localStorage.getItem(SPLIT_KEY));
+      if (savedSplit >= MIN_SPLIT && savedSplit <= MAX_SPLIT) setSplitPct(savedSplit);
+    } catch {}
     try {
       if (localStorage.getItem("docforge.ui.theme") === "dark") {
         useUiStore.setState({ theme: "dark" });
       }
     } catch {}
-    return () => disarm();
+    return () => {
+      useUiStore.getState().setDocBooted(false);
+    };
   }, []);
 
   /* ---------------- undoable whole-document replace (ledger I7) ---------------- */
@@ -337,22 +401,55 @@ export function StudioShell() {
     }
   }, [handleImport]);
 
-  /* The operating system's two roads in (§8.5): a file DocForge was launched
-     with, and text shared to it. Both land as their own document, and a
-     launched file keeps its handle so Save writes back to it. */
+  /* Unified deterministic startup + OS launch/share queue: restores user fonts
+     and IndexedDB session BEFORE PreviewDeck composes once, and ensures an
+     incoming Web Share payload lands after restoreSession instead of racing it. */
   useEffect(() => {
+    let cancelled = false;
+    let disarmAutosave = () => {};
+    let disarmVersions = () => {};
     const shared = consumeSharedPayload();
-    if (shared) {
-      void openAsDocument(shared.title || "Shared text", {
-        source: sharedToMarkdown(shared),
-        settings: { ...useDocStore.getState().settings, title: shared.title } as Settings,
-      });
-    }
-    return armLaunchQueue(async (file) => {
+    adoptRememberedDocument();
+    (async () => {
+      try {
+        const [, restored] = await Promise.all([
+          useUserFonts.getState().refresh(),
+          restoreSession(),
+        ]);
+        if (cancelled) return;
+        if (shared) {
+          await openAsDocument(shared.title || "Shared text", {
+            source: sharedToMarkdown(shared),
+            settings: { ...useDocStore.getState().settings, title: shared.title } as Settings,
+          });
+        } else if (!restored && !useDocStore.getState().source) {
+          const t = resolveTemplate("welcome");
+          useDocStore.getState().replaceDocument({ source: t.source, settings: t.settings });
+        }
+        if (cancelled) return;
+        await useWorkspace.getState().refresh();
+        if (cancelled) return;
+        disarmAutosave = armAutosave((at) =>
+          setSavedStamp(
+            new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          ),
+        );
+        disarmVersions = armVersionSnapshots();
+      } finally {
+        if (!cancelled) useUiStore.getState().setDocBooted(true);
+      }
+    })();
+    const disarmLaunch = armLaunchQueue(async (file) => {
       const loaded = await handleImport(file);
       if (loaded) setOpenFile(openFileName());
       return loaded;
     });
+    return () => {
+      cancelled = true;
+      disarmAutosave();
+      disarmVersions();
+      disarmLaunch();
+    };
   }, [handleImport, openAsDocument]);
 
   const jumpToLine = useCallback(
@@ -420,13 +517,11 @@ export function StudioShell() {
       "info",
       8000,
     );
-    setTimeout(() => {
-      try {
-        exportPdf(controller, useDocStore.getState().settings);
-      } catch {
+    requestAnimationFrame(() => {
+      void exportPdf(controller, useDocStore.getState().settings).catch(() => {
         toast("Printing is blocked here — try the browser menu", "warn");
-      }
-    }, 350);
+      });
+    });
   }, [controller]);
 
   /* ---------------- shell keyboard ---------------- */
@@ -470,118 +565,189 @@ export function StudioShell() {
     return () => document.removeEventListener("keydown", onKey);
   }, [helpOpen, saveLocal, doExportPdf]);
 
-  /* ---------------- palette commands (built fresh so labels stay truthful) ---------------- */
-  const commands = [
-    { group: "Actions", label: "Export Word document", hint: "one click", run: doExportDocx },
-    { group: "Actions", label: "Export PDF", hint: "print route", run: doExportPdf },
-    { group: "Actions", label: "Export Markdown", hint: ".md source", run: doExportMd },
-    {
-      group: "Actions",
-      label: "Equation symbols…",
-      hint: "search by what it does",
-      run: () => setSymbolsOpen(true),
-    },
-    {
-      group: "Actions",
-      label: "Export standalone HTML",
-      hint: "one shareable file",
-      run: () => void doExportHtml(),
-    },
-    { group: "Actions", label: "Save on this device", hint: "Ctrl+S", run: saveLocal },
-    { group: "Actions", label: "Save project file", hint: ".docforge.json", run: saveProject },
-    { group: "Actions", label: "Open project…", run: () => void doOpen() },
-    { group: "Actions", label: "New document", run: newDocument },
-    {
-      group: "Actions",
-      label: "Version history…",
-      hint: "restore an earlier state",
-      run: () => setVersionsOpen(true),
-    },
-    {
-      group: "Actions",
-      label: "Save a checkpoint",
-      hint: "a named point to come back to",
-      run: () => {
-        void snapshot("manual").then((v) =>
-          toast(
-            v ? "Checkpoint saved — find it in Version history" : "Nothing to check point yet",
-            v ? "info" : "warn",
-          ),
-        );
+  /* ---------------- palette commands (recomputed on open or callback change) ---------------- */
+  const commands = useMemo(() => {
+    if (!paletteOpen) return [];
+    const focusOn = useFocusMode.getState().on;
+    const theme = useUiStore.getState().theme;
+    return [
+      { group: "Actions", label: "Export Word document", hint: "one click", run: doExportDocx },
+      { group: "Actions", label: "Export PDF", hint: "print route", run: doExportPdf },
+      { group: "Actions", label: "Export Markdown", hint: ".md source", run: doExportMd },
+      {
+        group: "Actions",
+        label: "Equation symbols…",
+        hint: "search by what it does",
+        run: () => setSymbolsOpen(true),
       },
-    },
-    {
-      group: "Actions",
-      label: "Find in source",
-      hint: "Ctrl+F",
-      run: () => useFindStore.getState().setOpen(true, false),
-    },
-    {
-      group: "Actions",
-      label: "Replace in source",
-      hint: "Ctrl+H",
-      run: () => useFindStore.getState().setOpen(true, true),
-    },
-    {
-      group: "Actions",
-      label: outlineOpen ? "Hide outline" : "Show outline",
-      run: () => setOutlineOpen((o) => !o),
-    },
-    {
-      group: "Actions",
-      label: focusOn ? "Leave focus mode" : "Focus mode — the writer and the page",
-      hint: "Ctrl+Shift+Enter",
-      run: () => useFocusMode.getState().toggle(),
-    },
-    {
-      group: "Actions",
-      label: lintOpen ? "Hide document checks" : "Document checks",
-      run: () => setLintOpen((o) => !o),
-    },
-    {
-      group: "Actions",
-      label: "Open the PDF bench",
-      hint: "/pdf",
-      run: () => window.location.assign("/pdf"),
-    },
-    {
-      group: "Actions",
-      label: "Import a file…",
-      hint: "docx · pdf · xlsx · epub …",
-      run: () => void doOpen(),
-    },
-    { group: "Actions", label: theme === "dark" ? "Day desk" : "Night shift", run: toggleTheme },
-    {
-      group: "Actions",
-      label: "Zoom to fit",
-      run: () => controller?.setZoom("fit", controller.zoomVal, useDocStore.getState().settings),
-    },
-    { group: "Actions", label: "Keyboard help", hint: "Ctrl+/", run: () => setHelpOpen(true) },
-    ...Object.entries(TEMPLATES).map(([id, t]) => ({
-      group: "Templates",
-      label: t.label,
-      hint: t.desc,
-      run: () => handleTemplate(resolveTemplate(id as Parameters<typeof resolveTemplate>[0])),
-    })),
-    {
-      group: "Settings",
-      label: "Open settings",
-      run: () => useSettingsDrawer.getState().openDrawer(),
-    },
-    {
-      group: "Settings",
-      label: "Edit title & cover fields",
-      run: () => useSettingsDrawer.getState().openDrawer("title"),
-    },
-  ];
+      {
+        group: "Actions",
+        label: "Export standalone HTML",
+        hint: "one shareable file",
+        run: () => void doExportHtml(),
+      },
+      { group: "Actions", label: "Save on this device", hint: "Ctrl+S", run: saveLocal },
+      { group: "Actions", label: "Save project file", hint: ".docforge.json", run: saveProject },
+      { group: "Actions", label: "Open project…", run: () => void doOpen() },
+      { group: "Actions", label: "New document", run: newDocument },
+      {
+        group: "Actions",
+        label: "Version history…",
+        hint: "restore an earlier state",
+        run: () => setVersionsOpen(true),
+      },
+      {
+        group: "Actions",
+        label: "Save a checkpoint",
+        hint: "a named point to come back to",
+        run: () => {
+          void snapshot("manual").then((v) =>
+            toast(
+              v ? "Checkpoint saved — find it in Version history" : "Nothing to check point yet",
+              v ? "info" : "warn",
+            ),
+          );
+        },
+      },
+      {
+        group: "Actions",
+        label: "Find in source",
+        hint: "Ctrl+F",
+        run: () => useFindStore.getState().setOpen(true, false),
+      },
+      {
+        group: "Actions",
+        label: "Replace in source",
+        hint: "Ctrl+H",
+        run: () => useFindStore.getState().setOpen(true, true),
+      },
+      {
+        group: "Actions",
+        label: outlineOpen ? "Hide outline" : "Show outline",
+        run: () => setOutlineOpen((o) => !o),
+      },
+      {
+        group: "Actions",
+        label: focusOn ? "Leave focus mode" : "Focus mode — the writer and the page",
+        hint: "Ctrl+Shift+Enter",
+        run: () => useFocusMode.getState().toggle(),
+      },
+      {
+        group: "Actions",
+        label: lintOpen ? "Hide document checks" : "Document checks",
+        run: () => setLintOpen((o) => !o),
+      },
+      {
+        group: "Actions",
+        label: "Open the PDF bench",
+        hint: "/pdf",
+        run: () => router.push("/pdf"),
+      },
+      {
+        group: "Actions",
+        label: "Import a file…",
+        hint: "docx · pdf · xlsx · epub …",
+        run: () => void doOpen(),
+      },
+      {
+        group: "Actions",
+        label: theme === "dark" ? "Day desk" : "Night shift",
+        run: () => useUiStore.getState().toggleTheme(),
+      },
+      {
+        group: "Actions",
+        label: "Zoom to fit",
+        run: () => controller?.setZoom("fit", controller.zoomVal, useDocStore.getState().settings),
+      },
+      { group: "Actions", label: "Keyboard help", hint: "Ctrl+/", run: () => setHelpOpen(true) },
+      ...Object.entries(TEMPLATES).map(([id, t]) => ({
+        group: "Templates",
+        label: t.label,
+        hint: t.desc,
+        run: () => handleTemplate(resolveTemplate(id as Parameters<typeof resolveTemplate>[0])),
+      })),
+      {
+        group: "Settings",
+        label: "Open settings",
+        run: () => useSettingsDrawer.getState().openDrawer(),
+      },
+      {
+        group: "Settings",
+        label: "Edit title & cover fields",
+        run: () => useSettingsDrawer.getState().openDrawer("title"),
+      },
+    ];
+  }, [
+    paletteOpen,
+    doExportDocx,
+    doExportPdf,
+    doExportMd,
+    doExportHtml,
+    saveLocal,
+    saveProject,
+    doOpen,
+    newDocument,
+    outlineOpen,
+    lintOpen,
+    controller,
+    router,
+    handleTemplate,
+  ]);
 
-  const zoom = (delta: number) => {
-    if (!controller) return;
-    const next = Math.min(2, Math.max(0.25, (controller.zoomVal || 1) + delta));
-    controller.setZoom("man", next, useDocStore.getState().settings);
-  };
-  const zoomFit = () =>
-    controller?.setZoom("fit", controller.zoomVal, useDocStore.getState().settings);
+  const zoom = useCallback(
+    (delta: number) => {
+      if (!controller) return;
+      const next = Math.min(2, Math.max(0.25, (controller.zoomVal || 1) + delta));
+      controller.setZoom("man", next, useDocStore.getState().settings);
+    },
+    [controller],
+  );
+  const zoomFit = useCallback(
+    () => controller?.setZoom("fit", controller.zoomVal, useDocStore.getState().settings),
+    [controller],
+  );
+
+  const commitSplit = useCallback(
+    (pct: number) => {
+      const clamped = clampSplit(pct);
+      setSplitPct(clamped);
+      deskRef.current?.style.setProperty("--df-split", `${clamped}%`);
+      try {
+        localStorage.setItem(SPLIT_KEY, String(clamped));
+      } catch {}
+      if (controller?.zoomMode === "fit") {
+        requestAnimationFrame(() => controller.applyZoom(useDocStore.getState().settings));
+      }
+    },
+    [controller],
+  );
+
+  const onSplitPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const desk = deskRef.current;
+      if (!desk) return;
+      e.preventDefault();
+      setDraggingSplit(true);
+      let latest = splitPct;
+      const onMove = (mv: PointerEvent) => {
+        const rect = desk.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        latest = clampSplit(((mv.clientX - rect.left) / rect.width) * 100);
+        desk.style.setProperty("--df-split", `${latest}%`);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        setDraggingSplit(false);
+        commitSplit(latest);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [splitPct, commitSplit],
+  );
 
   const onRendered = useCallback(() => useRenderTick.getState().bump(), []);
   const controllerRef = useCallback((c: PreviewController | null) => setController(c), []);
@@ -596,14 +762,7 @@ export function StudioShell() {
         <Link href="/" className="font-display text-xl font-bold tracking-tight text-ink">
           DocForge
         </Link>
-        <button
-          type="button"
-          className="min-w-0 max-w-64 truncate text-[13px] text-ink-2 hover:text-ink"
-          title="Edit title and cover fields"
-          onClick={() => useSettingsDrawer.getState().openDrawer("title")}
-        >
-          {(title as string) || "Untitled document"}
-        </button>
+        <MastheadTitle />
         {openFile ? (
           <span
             className="max-w-48 truncate font-mono text-[11.5px] text-ink-3"
@@ -671,38 +830,25 @@ export function StudioShell() {
             {exporting ? "Exporting…" : "Export Word"}
           </button>
           <span className="h-5 w-px bg-line" aria-hidden />
-          <button
-            type="button"
-            className="btn-quiet"
-            aria-expanded={settingsOpen}
-            onClick={() => useSettingsDrawer.getState().toggle()}
-          >
-            Settings
-          </button>
+          <MastheadSettingsButton />
           <Link href="/pdf" className="btn-quiet" title="Edit an existing PDF in place">
             Bench
           </Link>
           <button type="button" className="btn-quiet" onClick={() => setHelpOpen(true)}>
             Help
           </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="btn-quiet"
-            aria-pressed={theme === "dark"}
-          >
-            {theme === "dark" ? "Day desk" : "Night shift"}
-          </button>
+          <MastheadThemeButton />
         </div>
       </header>
 
-      {/* the desk: source galley left, the stone right */}
-      <main className="grid min-h-0 flex-1 grid-cols-[minmax(340px,42%)_1fr]" data-desk="">
-        <section
-          aria-label="Source"
-          data-chrome=""
-          className="flex min-h-0 flex-col border-r border-line"
-        >
+      {/* the desk: source galley left, draggable split handle, the stone right */}
+      <main
+        ref={deskRef}
+        className="grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(280px,var(--df-split,42%))_1px_1fr]"
+        style={{ "--df-split": `${splitPct}%` } as CSSProperties}
+        data-desk=""
+      >
+        <section aria-label="Source" data-chrome="" className="flex min-h-0 flex-col">
           <FormatToolbar view={view} onSymbols={() => setSymbolsOpen(true)} />
           <FindBar
             view={view}
@@ -714,6 +860,28 @@ export function StudioShell() {
             <LintPanel open={lintOpen} onOpenChange={setLintOpen} onJump={jumpToLine} />
           </div>
         </section>
+        <hr
+          aria-orientation="vertical"
+          aria-label="Resize source and preview panes"
+          aria-valuemin={MIN_SPLIT}
+          aria-valuemax={MAX_SPLIT}
+          aria-valuenow={Math.round(splitPct)}
+          tabIndex={0}
+          data-split-handle=""
+          data-dragging={draggingSplit ? "true" : undefined}
+          className="m-0 h-full border-0"
+          onPointerDown={onSplitPointerDown}
+          onDoubleClick={() => commitSplit(42)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              commitSplit(splitPct - 2);
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              commitSplit(splitPct + 2);
+            }
+          }}
+        />
         <section aria-label="Preview" className="relative min-h-0">
           <PreviewDeck controllerRef={controllerRef} onRendered={onRendered} />
           <EmptyState
@@ -725,11 +893,7 @@ export function StudioShell() {
             onOpen={() => void doOpen()}
           />
           {outlineOpen && (
-            <OutlinePanel
-              deck={controller?.deck ?? null}
-              refreshKey={renderTick}
-              onClose={() => setOutlineOpen(false)}
-            />
+            <OutlineDrawer deck={controller?.deck ?? null} onClose={() => setOutlineOpen(false)} />
           )}
         </section>
       </main>
@@ -739,9 +903,7 @@ export function StudioShell() {
         data-chrome=""
         className="flex items-center gap-4 border-t border-rule bg-surface px-4 py-1 font-mono text-xs text-ink-2"
       >
-        <output aria-live="polite" className="tabular-nums">
-          {busy && !pageInfo ? "composing…" : pageInfo || "—"}
-        </output>
+        <PageStatus />
         <button
           type="button"
           className="hover:text-ink"
@@ -752,24 +914,9 @@ export function StudioShell() {
         </button>
         <LintBadge expanded={lintOpen} onClick={() => setLintOpen((o) => !o)} />
         <WritingMeter />
-        <fieldset data-mobile-tabs="" className="m-0 border-0 p-0" aria-label="Pane">
-          <button
-            type="button"
-            aria-pressed={mobilePane === "source"}
-            onClick={() => useMobilePane.getState().setPane("source")}
-          >
-            Source
-          </button>
-          <button
-            type="button"
-            aria-pressed={mobilePane === "preview"}
-            onClick={() => useMobilePane.getState().setPane("preview")}
-          >
-            Preview
-          </button>
-        </fieldset>
+        <MobileTabs />
         <div className="ml-auto">
-          <ZoomCluster pct={zoomPct} onStep={zoom} onFit={zoomFit} />
+          <FooterZoom onStep={zoom} onFit={zoomFit} />
         </div>
       </footer>
 
@@ -784,54 +931,65 @@ export function StudioShell() {
         onRestore={(label, doc) => applyWithUndo(label, doc)}
       />
       <FirstRun />
-      {/* the classic edit-or-convert ask for an incoming PDF */}
-      {pdfPending ? (
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-label="Open PDF"
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40"
-        >
-          <div className="w-[26rem] max-w-[90vw] border border-rule bg-tray p-5 shadow-(--elev-l)">
-            <h2 className="font-display text-lg text-ink">“{pdfPending.name}”</h2>
-            <p className="mt-2 text-[13px] leading-5 text-ink-2">
+      {/* the classic edit-or-convert ask for an incoming PDF — Radix AlertDialog for Esc, focus trap, and Mod-K coordination */}
+      <AlertDialog.Root
+        open={pdfPending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPdfPending(null);
+        }}
+      >
+        <AlertDialog.Portal>
+          <AlertDialog.Overlay data-df-motion="fade" className="fixed inset-0 z-[70] bg-black/45" />
+          <AlertDialog.Content
+            data-df-motion="sheet"
+            className="fixed left-1/2 top-1/2 z-[71] w-[26rem] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 border border-rule bg-tray p-5 shadow-(--elev-l) outline-none"
+          >
+            <AlertDialog.Title className="font-display text-lg text-ink">
+              &ldquo;{pdfPending?.name}&rdquo;
+            </AlertDialog.Title>
+            <AlertDialog.Description className="mt-2 text-[13px] leading-5 text-ink-2">
               Edit the PDF itself on the proofing bench, or convert its text into an editable
               manuscript?
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="btn-ghost" onClick={() => setPdfPending(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  const f = pdfPending;
-                  setPdfPending(null);
-                  if (f) void convertFile(f);
-                }}
-              >
-                Convert to manuscript
-              </button>
-              <button
-                type="button"
-                className="border border-rule bg-press px-3 py-1.5 font-mono text-[12px] uppercase tracking-widest text-press-ink hover:bg-press-hover"
-                onClick={() => {
-                  const f = pdfPending;
-                  setPdfPending(null);
-                  if (f) {
-                    // client navigation — the stashed File lives in module state
-                    stashBenchFile(f);
-                    router.push("/pdf");
-                  }
-                }}
-              >
-                Edit in place
-              </button>
+            </AlertDialog.Description>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <AlertDialog.Cancel asChild>
+                <button type="button" className="btn-ghost">
+                  Cancel
+                </button>
+              </AlertDialog.Cancel>
+              <AlertDialog.Action asChild>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    const f = pdfPending;
+                    setPdfPending(null);
+                    if (f) void convertFile(f);
+                  }}
+                >
+                  Convert to manuscript
+                </button>
+              </AlertDialog.Action>
+              <AlertDialog.Action asChild>
+                <button
+                  type="button"
+                  className="border border-rule bg-press px-3 py-1.5 font-mono text-[12px] uppercase tracking-widest text-press-ink hover:bg-press-hover"
+                  onClick={() => {
+                    const f = pdfPending;
+                    setPdfPending(null);
+                    if (f) {
+                      stashBenchFile(f);
+                      router.push("/pdf");
+                    }
+                  }}
+                >
+                  Edit in place
+                </button>
+              </AlertDialog.Action>
             </div>
-          </div>
-        </div>
-      ) : null}
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
       <ToastRack />
       <DropZone onFiles={(files) => void importMany([...files])} />
       <input

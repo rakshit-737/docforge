@@ -92,6 +92,8 @@ interface PageState {
   canvas: HTMLCanvasElement;
   layer: HTMLDivElement;
   renderTask: PdfJsRenderTask | null;
+  /** Zoom level currently drawn on this canvas (0 = unrendered). */
+  renderedZoom: number;
   /** Extracted lazily by ensureLines(). */
   lines?: LineRec[];
 }
@@ -274,12 +276,19 @@ function sizePage(i: number): void {
   p.layer.style.height = ch;
 }
 
+const MAX_CONCURRENT_PAINTS = 2;
+let pageObserver: IntersectionObserver | null = null;
+const visiblePages = new Set<number>();
+let paintPumpRunning = false;
+
 async function paint(i: number): Promise<void> {
-  const p = pages[i]!,
+  const p = pages[i],
     g = gen;
+  if (!p) return;
+  const targetZoom = zoom;
   // Above 2 the extra pixels are invisible and quadruple the memory bill.
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const vp = p.pg.getViewport({ scale: zoom * dpr });
+  const vp = p.pg.getViewport({ scale: targetZoom * dpr });
   if (p.renderTask) {
     try {
       p.renderTask.cancel();
@@ -289,14 +298,66 @@ async function paint(i: number): Promise<void> {
   }
   p.canvas.width = Math.floor(vp.width);
   p.canvas.height = Math.floor(vp.height);
-  const t = p.pg.render({ canvasContext: p.canvas.getContext("2d")!, viewport: vp });
+  const ctx = p.canvas.getContext("2d");
+  if (!ctx) return;
+  const t = p.pg.render({ canvasContext: ctx, viewport: vp });
   p.renderTask = t;
+  p.renderedZoom = targetZoom;
   try {
     await t.promise;
+    if (gen === g) p.canvas.dataset.rendered = "1";
   } catch {
-    /* cancelled by a newer zoom */
+    /* cancelled by a newer zoom; force repaint if zoom didn't advance */
+    if (gen === g && p.renderTask === t) {
+      p.renderedZoom = 0;
+      delete p.canvas.dataset.rendered;
+    }
   }
   if (gen === g && p.renderTask === t) p.renderTask = null;
+}
+
+function nextPageToPaint(): number | null {
+  if (!opened || !pages.length) return null;
+  // 1. Visible and near-visible pages first (ordered top-to-bottom).
+  const vis = [...visiblePages].sort((a, b) => a - b);
+  for (const i of vis) {
+    const p = pages[i];
+    if (p && !p.renderTask && p.renderedZoom !== zoom) return i;
+  }
+  // 2. Fallback before IntersectionObserver fires (or headless environments):
+  // paint the opening spread immediately.
+  if (visiblePages.size === 0 || pages.length <= 4) {
+    for (let i = 0; i < Math.min(pages.length, 4); i++) {
+      const p = pages[i];
+      if (p && !p.renderTask && p.renderedZoom !== zoom) return i;
+    }
+  }
+  return null;
+}
+
+function pumpPaints(): void {
+  if (paintPumpRunning || !opened) return;
+  paintPumpRunning = true;
+  const active = new Set<Promise<void>>();
+  const step = () => {
+    if (!opened) {
+      paintPumpRunning = false;
+      return;
+    }
+    while (active.size < MAX_CONCURRENT_PAINTS) {
+      const idx = nextPageToPaint();
+      if (idx === null) break;
+      const job = paint(idx)
+        .catch(() => {})
+        .finally(() => {
+          active.delete(job);
+          if (opened) requestAnimationFrame(step);
+        });
+      active.add(job);
+    }
+    if (active.size === 0) paintPumpRunning = false;
+  };
+  step();
 }
 
 function place(ed: Edit): void {
@@ -797,10 +858,10 @@ function applyZoom(now: boolean): void {
     sizePage(i);
     syncLayer(i);
   }
-  // The stretched canvases hold the fort until the debounced re-render.
+  // The stretched canvases hold the fort until visible pages finish re-rendering.
   clearTimeout(zoomTimer);
   const repaint = () => {
-    for (let i = 0; i < pages.length; i++) paint(i).catch(() => {});
+    pumpPaints();
   };
   if (now) repaint();
   // window.setTimeout: identical at runtime; keeps the number type when a
@@ -828,8 +889,9 @@ function fitZoom(): number {
   return clamp(Math.round((avail / widest) * 100) / 100, 0.5, 1.35);
 }
 
-/* A host chrome that renders its own cluster needs to know the level. */
+/* A host chrome that renders its own cluster or toolbar can subscribe cleanly. */
 let onZoom: ((z: number) => void) | null = null;
+let onDoc: ((count: number, name: string) => void) | null = null;
 
 /* ---------- one-time DOM binding ---------- */
 
@@ -957,33 +1019,60 @@ async function open(buf: ArrayBuffer, fname?: string): Promise<void> {
     if (gen !== g) return;
     const vp = pg.getViewport({ scale: 1 });
     // el/canvas/layer are attached in the DOM-building loop just below.
-    pages.push({ pg, w: vp.width, h: vp.height, renderTask: null } as PageState);
+    pages.push({ pg, w: vp.width, h: vp.height, renderTask: null, renderedZoom: 0 } as PageState);
   }
   els.deck.innerHTML = "";
+  visiblePages.clear();
+  // Compute opening zoom BEFORE creating/observing page boxes so every page
+  // enters the DOM at its real scaled height and IntersectionObserver sees
+  // true viewport positions instead of zero-height stacked placeholders.
+  const avail = (els.scroll.clientWidth || document.documentElement.clientWidth) - 48;
+  zoom = clamp(Math.round((avail / (pages[0]?.w || 612)) * 100) / 100, 0.5, 1.5);
+  if (typeof IntersectionObserver !== "undefined") {
+    pageObserver = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          const idx = Number((en.target as HTMLElement).dataset.n);
+          if (Number.isNaN(idx)) continue;
+          if (en.isIntersecting) visiblePages.add(idx);
+          else visiblePages.delete(idx);
+        }
+        pumpPaints();
+      },
+      { root: els.scroll, rootMargin: "450px 0px" },
+    );
+  }
   for (let i = 0; i < pages.length; i++) {
-    const p = pages[i]!;
+    const p = pages[i];
+    if (!p) continue;
     p.el = document.createElement("div");
     p.el.className = "pe-page";
     p.el.dataset.n = i as unknown as string;
     p.el.style.position = "relative"; // geometry must hold even before app.css does
     p.canvas = document.createElement("canvas");
+    p.canvas.width = 0;
+    p.canvas.height = 0;
     p.canvas.style.display = "block";
     p.layer = document.createElement("div");
     p.layer.className = "pe-layer";
     Object.assign(p.layer.style, { position: "absolute", left: "0", top: "0" });
     p.el.append(p.canvas, p.layer);
+    sizePage(i);
     els.deck.appendChild(p.el);
+    pageObserver?.observe(p.el);
   }
-  // Fit-width by default, but never open past 150% — reading zoom, not loupe zoom.
-  const avail = (els.scroll.clientWidth || document.documentElement.clientWidth) - 48;
-  zoom = clamp(Math.round((avail / pages[0]!.w) * 100) / 100, 0.5, 1.5);
   opened = true;
   applyZoom(true);
+  onDoc?.(pages.length, name);
 }
 
 async function close(): Promise<void> {
   gen++;
   opened = false;
+  paintPumpRunning = false;
+  pageObserver?.disconnect();
+  pageObserver = null;
+  visiblePages.clear();
   for (const p of pages) {
     if (p.renderTask) {
       try {
@@ -993,6 +1082,7 @@ async function close(): Promise<void> {
       }
     }
   }
+  onDoc?.(0, "");
   const t = task,
     d = doc;
   task = null;
@@ -1332,6 +1422,12 @@ export const api = {
   getTextLines: ensureLines,
 };
 export type PdfEditorApi = typeof api;
+
+/** Subscribe to document open/close page-count changes (host UIs use this
+    without changing the classic `api` global key surface). */
+export function onDocChange(fn: ((count: number, name: string) => void) | null): void {
+  onDoc = fn;
+}
 
 /* Named re-exports of the public surface. The `api` object stays the real
    contract — main.js REASSIGNS api.hooks wholesale, so these bindings are

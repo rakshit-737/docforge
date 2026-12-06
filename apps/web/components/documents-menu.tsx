@@ -5,7 +5,7 @@
    is what retires the destructive-replace bug class. Delete is the only verb
    that removes anything, and it asks first. */
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "@/lib/find";
 import { type DocSummary, useWorkspace } from "@/lib/workspace";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -34,14 +34,7 @@ export function DocumentsMenu() {
   const [open_, setOpen_] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<DocSummary | null>(null);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  /* Every verb closes the rack ITSELF before its async work starts. Letting
-     Radix close on select and doing the work concurrently left the content
-     mounted with the trigger reading aria-expanded=false — an orphan menu
-     that swallowed the next click on the rack (the probe caught it). */
+  /* Every verb closes the rack ITSELF before its async work starts. */
   const act = (run: () => Promise<unknown>) => () => {
     setOpen_(false);
     setTimeout(() => void run(), 0);
@@ -88,12 +81,14 @@ export function DocumentsMenu() {
             style={{ transformOrigin: "var(--radix-dropdown-menu-content-transform-origin)" }}
           >
             {docs.map((d) => (
-              <DropdownMenu.Item
+              <div
                 key={d.id}
-                onSelect={act(() => open(d.id))}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-desk px-3 py-2 text-left text-ink outline-none data-highlighted:bg-surface"
+                className="flex w-full items-center gap-1 rounded-desk pr-1 hover:bg-surface"
               >
-                <span className="min-w-0 flex-1">
+                <DropdownMenu.Item
+                  onSelect={act(() => open(d.id))}
+                  className="min-w-0 flex-1 cursor-pointer rounded-desk px-3 py-2 text-left text-ink outline-none data-highlighted:bg-surface"
+                >
                   <b className="block truncate text-[13px] font-semibold">
                     {d.id === activeId ? "• " : ""}
                     {d.title}
@@ -101,22 +96,21 @@ export function DocumentsMenu() {
                   <span className="mt-px block font-mono text-[10.5px] text-ink-2">
                     {d.words} words · {when(d.updatedAt)}
                   </span>
-                </span>
+                </DropdownMenu.Item>
                 {docs.length > 1 ? (
                   <button
                     type="button"
                     aria-label={`Delete ${d.title}`}
-                    className={`shrink-0 px-1 font-mono text-[11px] text-ink-3 hover:text-danger ${FOCUS_RING}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
+                    className={`shrink-0 rounded-desk px-2 py-1 font-mono text-[11px] text-ink-3 hover:text-danger ${FOCUS_RING}`}
+                    onClick={() => {
+                      setOpen_(false);
                       setPendingDelete(d);
                     }}
                   >
                     delete
                   </button>
                 ) : null}
-              </DropdownMenu.Item>
+              </div>
             ))}
             <DropdownMenu.Separator className="my-1.5 h-px bg-line" />
             <DropdownMenu.Item

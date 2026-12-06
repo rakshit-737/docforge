@@ -15,10 +15,11 @@
    Every field writes through useDocStore.patchSettings — the store owns the
    classic accent-follows-theme behaviour. */
 import * as Dialog from "@radix-ui/react-dialog";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { loadStudio } from "@/lib/bootstrap";
 import { toast } from "@/lib/find";
+import { fontInstalled } from "@/lib/font-probe";
 import type { Settings } from "@/lib/settings";
 import { useDocStore } from "@/lib/store";
 import {
@@ -168,40 +169,15 @@ interface FontCatalog {
   words: ReadonlyArray<readonly [string, string]>;
 }
 
-/* Is this family actually available to the renderer? document.fonts.check()
-   cannot answer that (Chromium says yes to every unknown name), so measure: a
-   probe string laid out in the family with a generic behind it moves in width
-   if the family resolves. Three generics with very different metrics, cached —
-   the classic fontInstalled, ported. */
-const fontInstalled = (() => {
-  const cache = new Map<string, boolean>();
-  const GENERIC = ["monospace", "sans-serif", "serif"];
-  const PROBE = "mmmmmmmmmmlliWWMMwi0Oo—“”";
-  let ctx: CanvasRenderingContext2D | null | undefined;
-  let base: number[] = [];
-  const width = (font: string): number => {
-    (ctx as CanvasRenderingContext2D).font = font;
-    return (ctx as CanvasRenderingContext2D).measureText(PROBE).width;
-  };
-  return (name: string): boolean => {
-    if (ctx === undefined) {
-      try {
-        ctx = document.createElement("canvas").getContext("2d");
-      } catch {
-        ctx = null;
-      }
-      if (ctx) base = GENERIC.map((g) => width(`72px ${g}`));
-    }
-    if (!ctx) return true;
-    const key = String(name || "");
-    const hit = cache.get(key);
-    if (hit !== undefined) return hit;
-    const q = `"${key.replace(/["\\]/g, "")}"`;
-    const found = GENERIC.some((g, i) => width(`72px ${q}, ${g}`) !== base[i]);
-    cache.set(key, found);
-    return found;
-  };
-})();
+function normalizeHexColor(val: string): string {
+  const s = (val || "").trim();
+  const short = /^#([0-9a-f]{3})$/i.exec(s);
+  if (short?.[1]) {
+    const [a, b, c] = short[1].split("");
+    return `#${a}${a}${b}${b}${c}${c}`.toLowerCase();
+  }
+  return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : "#2563eb";
+}
 
 /* ---------- small pieces ---------- */
 function Field({
@@ -252,7 +228,7 @@ function SelectField({
   );
 }
 
-function FontSelect({
+const FontSelect = memo(function FontSelect({
   id,
   label,
   value,
@@ -265,10 +241,20 @@ function FontSelect({
   catalog: FontCatalog | null;
   onPick: (v: string, el: HTMLSelectElement) => void;
 }) {
-  /* A saved custom family ("sys:Whatever") must exist as an option or the
-     select snaps back to the first entry (classic ensureFontOption); before the
-     catalogue lands, the current value gets a placeholder option for the same
-     reason. */
+  const wordGroups = useMemo(() => {
+    if (!catalog) return null;
+    return WORD_GROUPS.map(([kind, glabel]) => ({
+      kind,
+      glabel,
+      items: catalog.words
+        .filter(([, k]) => k === kind)
+        .map(([name]) => ({
+          name,
+          label: `${name}${fontInstalled(name) ? "" : " · not on this device"}`,
+        })),
+    }));
+  }, [catalog]);
+
   let extra: { value: string; label: string } | null = null;
   if (!catalog) {
     if (value && value !== "theme") {
@@ -296,26 +282,21 @@ function FontSelect({
             ))}
           </optgroup>
         ) : null}
-        {catalog
-          ? WORD_GROUPS.map(([kind, glabel]) => (
-              <optgroup key={kind} label={glabel}>
-                {catalog.words
-                  .filter(([, k]) => k === kind)
-                  .map(([name]) => (
-                    <option key={name} value={`sys:${name}`}>
-                      {name}
-                      {fontInstalled(name) ? "" : " · not on this device"}
-                    </option>
-                  ))}
-              </optgroup>
-            ))
-          : null}
+        {wordGroups?.map((g) => (
+          <optgroup key={g.kind} label={g.glabel}>
+            {g.items.map((it) => (
+              <option key={it.name} value={`sys:${it.name}`}>
+                {it.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
         {extra ? <option value={extra.value}>{extra.label}</option> : null}
         {catalog ? <option value="custom">Custom family…</option> : null}
       </select>
     </Field>
   );
-}
+});
 
 /* The classic .toggle/.tg, ported: recessed track (a true well), square ink
    knob, checked track fills with ink. The checkbox is visually hidden — never
@@ -422,7 +403,7 @@ function StampPanel() {
           placeholder="DRAFT"
           maxLength={48}
           value={String(settings.watermark ?? "")}
-          onChange={(e) => patch({ watermark: e.target.value })}
+          onChange={(e) => patch({ watermark: e.target.value }, "settings-text")}
         />
         <datalist id="dfWatermarkWords">
           {WATERMARK_WORDS.map((w) => (
@@ -693,10 +674,10 @@ export function SettingsDrawer() {
   const settings = useDocStore((s) => s.settings);
   const patch = useDocStore((s) => s.patchSettings);
   const [catalog, setCatalog] = useState<FontCatalog | null>(null);
+  const [customTarget, setCustomTarget] = useState<"fontHead" | "fontBody" | null>(null);
+  const [customFamily, setCustomFamily] = useState("");
   const titleInput = useRef<HTMLInputElement>(null);
-  /* The reader's own families come from the store rather than from a second
-     read of Engine.FACES, so a font installed mid-session appears in the
-     pickers the moment it lands (§8.2). */
+  const customFontInput = useRef<HTMLInputElement>(null);
   const userFonts = useUserFonts((s) => s.fonts);
   const withUserFaces = useMemo(
     () =>
@@ -707,6 +688,7 @@ export function SettingsDrawer() {
   );
 
   useEffect(() => {
+    if (!open || catalog) return;
     let alive = true;
     loadStudio()
       .then(({ Engine }) => {
@@ -718,21 +700,46 @@ export function SettingsDrawer() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [open, catalog]);
 
-  const pickFont = (key: "fontHead" | "fontBody") => (v: string, el: HTMLSelectElement) => {
-    if (v === "custom") {
-      const name = (
-        window.prompt("Font family name, exactly as installed (e.g. Segoe UI Semibold):", "") || ""
-      ).trim();
-      if (!name) {
-        el.value = String(settings[key]); // controlled value; snap the DOM back
+  const pickHeadFont = useCallback(
+    (v: string, el: HTMLSelectElement) => {
+      if (v === "custom") {
+        el.value = String(useDocStore.getState().settings.fontHead);
+        setCustomTarget("fontHead");
+        setCustomFamily("");
         return;
       }
-      patch({ [key]: `sys:${name}` });
-      return;
-    }
-    patch({ [key]: v });
+      setCustomTarget(null);
+      patch({ fontHead: v });
+    },
+    [patch],
+  );
+  const pickBodyFont = useCallback(
+    (v: string, el: HTMLSelectElement) => {
+      if (v === "custom") {
+        el.value = String(useDocStore.getState().settings.fontBody);
+        setCustomTarget("fontBody");
+        setCustomFamily("");
+        return;
+      }
+      setCustomTarget(null);
+      patch({ fontBody: v });
+    },
+    [patch],
+  );
+
+  useEffect(() => {
+    if (!customTarget) return;
+    requestAnimationFrame(() => customFontInput.current?.focus());
+  }, [customTarget]);
+
+  const commitCustomFamily = () => {
+    if (!customTarget) return;
+    const clean = customFamily.trim();
+    if (clean) patch({ [customTarget]: `sys:${clean}` });
+    setCustomTarget(null);
+    setCustomFamily("");
   };
 
   const text = (
@@ -749,7 +756,7 @@ export function SettingsDrawer() {
         type="text"
         value={String(settings[key] ?? "")}
         placeholder={placeholder}
-        onChange={(e) => patch({ [key]: e.target.value })}
+        onChange={(e) => patch({ [key]: e.target.value }, "settings-text")}
         className={CONTROL}
       />
     </Field>
@@ -760,6 +767,7 @@ export function SettingsDrawer() {
       <Dialog.Portal>
         <Dialog.Content
           aria-describedby={undefined}
+          data-non-modal="true"
           onInteractOutside={(e) => e.preventDefault()}
           onFocusOutside={(e) => e.preventDefault()}
           onOpenAutoFocus={(e) => {
@@ -769,16 +777,9 @@ export function SettingsDrawer() {
               useSettingsDrawer.setState({ focusTitle: false });
             }
           }}
-          className="fixed inset-y-0 right-0 z-40 flex w-[min(300px,94vw)] flex-col bg-surface bg-[image:var(--grain)] shadow-[var(--elev-l)] outline-none"
-          style={{ animation: "df-drawer-in var(--dur2) var(--ease)" }}
+          className="fixed inset-y-0 right-0 z-50 flex w-[min(300px,94vw)] flex-col bg-surface bg-[image:var(--grain)] shadow-[var(--elev-l)] outline-none"
+          style={{ animation: "df-drawer-right-in var(--dur2) var(--ease)" }}
         >
-          <style>{`
-            @keyframes df-drawer-in { from { transform: translateX(24px); opacity: 0; } }
-            .df-accent-well::-webkit-color-swatch-wrapper { padding: 0; }
-            .df-accent-well::-webkit-color-swatch { border: 0; border-radius: var(--rm); }
-            .df-accent-well::-moz-color-swatch { border: 0; border-radius: var(--rm); }
-          `}</style>
-
           <div className="flex flex-none items-center justify-between border-b border-line px-5 py-3">
             <Dialog.Title className="font-display text-base font-normal text-ink">
               Settings
@@ -855,7 +856,7 @@ export function SettingsDrawer() {
                   type="color"
                   aria-label="Custom accent colour"
                   title="Custom colour"
-                  value={settings.accent}
+                  value={normalizeHexColor(settings.accent)}
                   onChange={(e) => patch({ accent: e.target.value })}
                   className={`df-accent-well h-[22px] w-[22px] cursor-pointer rounded-menu border-0 bg-transparent p-0 shadow-[0_0_0_1px_var(--rule)] ${FOCUS_RING}`}
                 />
@@ -900,15 +901,49 @@ export function SettingsDrawer() {
                 label="Headings typeface"
                 value={settings.fontHead}
                 catalog={withUserFaces}
-                onPick={pickFont("fontHead")}
+                onPick={pickHeadFont}
               />
               <FontSelect
                 id="sFontBody"
                 label="Body typeface"
                 value={settings.fontBody}
                 catalog={withUserFaces}
-                onPick={pickFont("fontBody")}
+                onPick={pickBodyFont}
               />
+              {customTarget ? (
+                <div className="mb-3 rounded-desk border border-rule bg-tray p-2">
+                  <label htmlFor="sCustomFont" className="mb-1 block text-xs text-ink-2">
+                    Installed {customTarget === "fontHead" ? "headings" : "body"} family
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="sCustomFont"
+                      ref={customFontInput}
+                      type="text"
+                      value={customFamily}
+                      onChange={(e) => setCustomFamily(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitCustomFamily();
+                        } else if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setCustomTarget(null);
+                        }
+                      }}
+                      placeholder="e.g. Segoe UI Semibold"
+                      className={`${CONTROL} min-w-0 flex-1`}
+                    />
+                    <button
+                      type="button"
+                      className="btn-tray border border-line"
+                      onClick={commitCustomFamily}
+                    >
+                      Use
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <UserFontShelf />
               <div className="flex gap-2 [&>div]:flex-1 [&>div]:min-w-0">
                 <SelectField
@@ -995,7 +1030,7 @@ export function SettingsDrawer() {
                     className={CONTROL}
                     placeholder="{title}"
                     value={String(settings.headerLeft ?? "")}
-                    onChange={(e) => patch({ headerLeft: e.target.value })}
+                    onChange={(e) => patch({ headerLeft: e.target.value }, "settings-text")}
                   />
                 </Field>
                 <Field id="sHeaderRight" label="Header, right">
@@ -1005,7 +1040,7 @@ export function SettingsDrawer() {
                     className={CONTROL}
                     placeholder="{section}"
                     value={String(settings.headerRight ?? "")}
-                    onChange={(e) => patch({ headerRight: e.target.value })}
+                    onChange={(e) => patch({ headerRight: e.target.value }, "settings-text")}
                   />
                 </Field>
               </div>
@@ -1017,7 +1052,7 @@ export function SettingsDrawer() {
                     className={CONTROL}
                     placeholder="—"
                     value={String(settings.footerLeft ?? "")}
-                    onChange={(e) => patch({ footerLeft: e.target.value })}
+                    onChange={(e) => patch({ footerLeft: e.target.value }, "settings-text")}
                   />
                 </Field>
                 <Field id="sFooterRight" label="Footer, right">
@@ -1027,7 +1062,7 @@ export function SettingsDrawer() {
                     className={CONTROL}
                     placeholder="—"
                     value={String(settings.footerRight ?? "")}
-                    onChange={(e) => patch({ footerRight: e.target.value })}
+                    onChange={(e) => patch({ footerRight: e.target.value }, "settings-text")}
                   />
                 </Field>
               </div>

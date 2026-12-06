@@ -7,7 +7,7 @@ import dynamic from "next/dynamic";
 const PdfBench = dynamic(() => import("@/components/pdf-bench").then((m) => m.PdfBench), {
   ssr: false,
   loading: () => (
-    <main className="flex min-h-0 flex-1 items-center justify-center">
+    <main className="flex min-h-0 flex-1 items-center justify-center" data-shell="">
       <p className="font-mono text-sm text-ink-3">clearing the proofing bench…</p>
     </main>
   ),

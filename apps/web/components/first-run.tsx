@@ -86,9 +86,10 @@ export function FirstRun() {
       <Dialog.Portal>
         <Dialog.Content
           data-df-motion="rise"
+          data-non-modal="true"
           onInteractOutside={(e) => e.preventDefault()}
           onFocusOutside={(e) => e.preventDefault()}
-          className="fixed bottom-10 right-4 z-[60] w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-modal bg-surface shadow-(--elev-l) outline-none"
+          className="fixed bottom-10 left-3 right-3 z-[60] mx-auto max-w-[360px] overflow-hidden rounded-modal bg-surface shadow-(--elev-l) outline-none sm:left-auto sm:right-4 sm:mx-0 sm:w-[360px]"
         >
           {/* one live wrapper: a step change reads out title, count and body */}
           <div aria-live="polite">

@@ -69,7 +69,6 @@ export function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
         animation: "df-fade var(--dur) var(--ease)",
       }}
     >
-      <style>{"@keyframes df-fade{from{opacity:0}}"}</style>
       <div className="text-center">
         <div className="font-display text-lg italic text-ink">Drop to import</div>
         <div className="mt-1 text-[12.5px] text-ink-2">

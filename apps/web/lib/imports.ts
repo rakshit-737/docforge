@@ -94,21 +94,16 @@ async function ensureMammoth(): Promise<void> {
 async function ensurePdfjs(): Promise<void> {
   const g = globalThis as Record<string, unknown>;
   if (g.pdfjsLib) return;
-  // Worker module FIRST, mirroring the classic bundle order: pdf.worker.min.mjs
-  // assigns globalThis.pdfjsWorker = { WorkerMessageHandler } as it evaluates,
-  // and pdf.js probes that global (PDFWorker's main-thread handler) before it
-  // ever reads GlobalWorkerOptions.workerSrc — the fake-worker path, no real
-  // Worker, exactly how the classic edition ran its embedded bundles.
-  const worker = (await import("pdfjs-dist/build/pdf.worker.min.mjs")) as unknown as {
-    WorkerMessageHandler?: unknown;
-  };
-  // Belt and braces: pin the global ourselves should the bundle's own
-  // side-effect assignment ever be optimised away.
-  g.pdfjsWorker ??= { WorkerMessageHandler: worker.WorkerMessageHandler };
   const pdfjs = await import("pdfjs-dist");
-  // Never read on the fake-worker path; set defensively — the same line the
-  // package's own loader (pdf-import.ts lib()) runs after its bundles land.
-  pdfjs.GlobalWorkerOptions.workerSrc = "";
+  if (typeof Worker !== "undefined") {
+    pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+  } else {
+    const worker = (await import("pdfjs-dist/build/pdf.worker.min.mjs")) as unknown as {
+      WorkerMessageHandler?: unknown;
+    };
+    g.pdfjsWorker ??= { WorkerMessageHandler: worker.WorkerMessageHandler };
+    pdfjs.GlobalWorkerOptions.workerSrc = "";
+  }
   g.pdfjsLib = pdfjs;
 }
 

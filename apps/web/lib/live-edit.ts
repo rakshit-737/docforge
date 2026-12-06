@@ -85,6 +85,68 @@ function inlineMd(node: Node): string {
   return out;
 }
 
+type SpanAttrMap = Partial<Record<"color" | "bg" | "size" | "font" | "u" | "sc" | "caps", string>>;
+
+function readDfSpanAttrs(el: HTMLElement): SpanAttrMap {
+  const d = el.dataset;
+  const out: SpanAttrMap = {};
+  if (d.color) out.color = d.color;
+  if (d.bg) out.bg = d.bg;
+  if (d.size) out.size = d.size;
+  if (d.font) out.font = d.font;
+  if (d.u) out.u = "1";
+  if (d.sc) out.sc = "1";
+  if (d.caps) out.caps = "1";
+  return out;
+}
+
+function formatDfSpanAttrs(attrs: SpanAttrMap): string {
+  const a: string[] = [];
+  if (attrs.color) a.push(`color=${attrs.color}`);
+  if (attrs.bg) a.push(`bg=${attrs.bg}`);
+  if (attrs.size) a.push(`size=${attrs.size}`);
+  if (attrs.font) a.push(`font="${attrs.font}"`);
+  if (attrs.u) a.push("u");
+  if (attrs.sc) a.push("sc");
+  if (attrs.caps) a.push("caps");
+  return a.join(" ");
+}
+
+function wrapDfSpanText(inner: string, attrs: SpanAttrMap): string {
+  const spec = formatDfSpanAttrs(attrs);
+  if (!spec || !inner) return inner;
+  return `[${inner}]{${spec}}`;
+}
+
+/** Serialize a span.dfspan subtree into valid flat `[segment]{attrs}` runs so
+    nested DOM dfspan elements never produce unparseable `[[...]{...}]{...}`. */
+function serializeDfSpan(el: HTMLElement, inherited: SpanAttrMap): string {
+  const attrs: SpanAttrMap = { ...inherited, ...readDfSpanAttrs(el) };
+  let out = "";
+  let buf = "";
+  const flushBuf = () => {
+    if (buf) {
+      out += wrapDfSpanText(buf, attrs);
+      buf = "";
+    }
+  };
+  for (const ch of el.childNodes) {
+    if (ch.nodeType === 3) {
+      buf += ch.nodeValue ?? "";
+    } else if (ch.nodeType === 1) {
+      const childEl = ch as HTMLElement;
+      if (childEl.classList.contains("dfspan")) {
+        flushBuf();
+        out += serializeDfSpan(childEl, attrs);
+      } else {
+        buf += elMd(childEl);
+      }
+    }
+  }
+  flushBuf();
+  return out;
+}
+
 function elMd(ch: HTMLElement): string {
   const cl = ch.classList;
   const d = ch.dataset;
@@ -93,18 +155,7 @@ function elMd(ch: HTMLElement): string {
   if (cl.contains("cite")) return `[@${d.key || "key"}${d.loc ? `, ${d.loc}` : ""}]`;
   if (cl.contains("xref")) return `[#${(ch.getAttribute("href") || "#").slice(1)}]`;
   if (cl.contains("math-inline")) return `$${d.tex || ""}$`;
-  if (cl.contains("dfspan")) {
-    const a: string[] = [];
-    if (d.color) a.push(`color=${d.color}`);
-    if (d.bg) a.push(`bg=${d.bg}`);
-    if (d.size) a.push(`size=${d.size}`);
-    if (d.font) a.push(`font="${d.font}"`);
-    if (d.u) a.push("u");
-    if (d.sc) a.push("sc");
-    if (d.caps) a.push("caps");
-    const inner = inlineMd(ch);
-    return a.length ? `[${inner}]{${a.join(" ")}}` : inner;
-  }
+  if (cl.contains("dfspan")) return serializeDfSpan(ch, {});
   const inner = () => inlineMd(ch);
   const wrap = (m: string, mEnd?: string) => {
     const t = inner();
@@ -365,6 +416,20 @@ export function styleActiveSelection(opts: StyleRunOpts): boolean {
   return active?.styleSelection(opts) ?? false;
 }
 
+function mergeCssText(base: string, override: string): string {
+  const rules = new Map<string, string>();
+  for (const src of [base, override]) {
+    for (const part of src.split(";")) {
+      const idx = part.indexOf(":");
+      if (idx <= 0) continue;
+      const prop = part.slice(0, idx).trim().toLowerCase();
+      const val = part.slice(idx + 1).trim();
+      if (prop && val) rules.set(prop, val);
+    }
+  }
+  return [...rules.entries()].map(([k, v]) => `${k}:${v};`).join("");
+}
+
 export class LiveEdit {
   private deck: HTMLElement | null = null;
   private hooks: LiveEditHooks | null = null;
@@ -373,6 +438,7 @@ export class LiveEdit {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   /** an edit landed somewhere unmappable — revert at flush */
   private lost = false;
+  version = 0;
 
   attach(deck: HTMLElement, hooks: LiveEditHooks): void {
     this.deck = deck;
@@ -435,8 +501,51 @@ export class LiveEdit {
       return false;
     }
 
+    let finalNode: HTMLElement = node;
+    // Merge adjacent/exact nested dfspan nodes so the live DOM stays normalized
+    // too (consistent visual style and clean serialization).
+    if (finalNode.classList.contains("dfspan")) {
+      // Collapse identical single child span.dfspan into `finalNode` (outer wins)
+      while (
+        finalNode.childNodes.length === 1 &&
+        finalNode.firstElementChild?.classList.contains("dfspan")
+      ) {
+        const innerSpan = finalNode.firstElementChild as HTMLElement;
+        for (const [k, v] of Object.entries(innerSpan.dataset)) {
+          if (v !== undefined && finalNode.dataset[k] === undefined) {
+            finalNode.dataset[k] = v;
+          }
+        }
+        finalNode.setAttribute(
+          "style",
+          mergeCssText(
+            innerSpan.getAttribute("style") || "",
+            finalNode.getAttribute("style") || "",
+          ),
+        );
+        innerSpan.replaceWith(...innerSpan.childNodes);
+      }
+      // If `finalNode` sits as the sole child of an ancestor span.dfspan, fold onto parent
+      const parent = finalNode.parentElement;
+      if (
+        parent?.classList.contains("dfspan") &&
+        (parent.textContent || "") === (finalNode.textContent || "")
+      ) {
+        for (const [k, v] of Object.entries(finalNode.dataset)) {
+          if (v !== undefined) parent.dataset[k] = v;
+        }
+        parent.setAttribute(
+          "style",
+          mergeCssText(parent.getAttribute("style") || "", finalNode.getAttribute("style") || ""),
+        );
+        finalNode.replaceWith(...finalNode.childNodes);
+        finalNode = parent;
+      }
+    }
+
+    this.version++;
     const after = document.createRange();
-    after.selectNodeContents(node);
+    after.selectNodeContents(finalNode);
     sel.removeAllRanges();
     sel.addRange(after);
 
@@ -790,6 +899,7 @@ export class LiveEdit {
   private onInput = (): void => {
     const hooks = this.hooks;
     if (!hooks) return;
+    this.version++;
     const r = union(this.pending, this.rangeOfSelection());
     if (!r) this.lost = true;
     this.pending = r;

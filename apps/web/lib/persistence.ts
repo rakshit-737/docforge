@@ -20,6 +20,13 @@ export interface StoredDoc {
   updatedAt: number;
 }
 
+export interface StoredDocMeta {
+  id: string;
+  title: string;
+  updatedAt: number;
+  words: number;
+}
+
 /* One snapshot on the version timeline (lib/versions.ts owns the policy; the
    shape lives here because the database schema has to be declared in ONE
    place — two openDB calls at different versions deadlock, the second waiting
@@ -57,6 +64,7 @@ export interface StoredPreset {
 
 interface DocForgeDB extends DBSchema {
   documents: { key: string; value: StoredDoc };
+  docMeta: { key: string; value: StoredDocMeta };
   versions: { key: string; value: StoredVersion; indexes: { "by-time": number } };
   fonts: { key: string; value: StoredUserFont };
   presets: { key: string; value: StoredPreset };
@@ -65,14 +73,17 @@ interface DocForgeDB extends DBSchema {
 let db: Promise<IDBPDatabase<DocForgeDB>> | null = null;
 /** The one connection to the "docforge" database, shared by every module that
     stores anything. Schema 2 added the version timeline, 3 the reader's own
-    typefaces, 4 the saved house styles; each upgrade only creates what is
-    missing, so a reader arriving from any earlier version keeps everything
-    they had. */
+    typefaces, 4 the saved house styles, 5 the lightweight docMeta index; each
+    upgrade only creates what is missing, so a reader arriving from any
+    earlier version keeps everything they had. */
 export function docforgeDB(): Promise<IDBPDatabase<DocForgeDB>> {
-  db ??= openDB<DocForgeDB>("docforge", 4, {
+  db ??= openDB<DocForgeDB>("docforge", 5, {
     upgrade(d) {
       if (!d.objectStoreNames.contains("documents")) {
         d.createObjectStore("documents", { keyPath: "id" });
+      }
+      if (!d.objectStoreNames.contains("docMeta")) {
+        d.createObjectStore("docMeta", { keyPath: "id" });
       }
       if (!d.objectStoreNames.contains("versions")) {
         d.createObjectStore("versions", { keyPath: "id" }).createIndex("by-time", "at");
@@ -89,11 +100,52 @@ export function docforgeDB(): Promise<IDBPDatabase<DocForgeDB>> {
 }
 const open = docforgeDB;
 
+/** What to call a document in the rack. The document's own title field comes
+    first (it is what the cover and the masthead print), then its opening
+    heading — a rack where everything reads "Untitled document" would be no
+    rack at all, and the first heading is what a writer actually recognises. */
+export function docLabel(d: { title?: string; source?: string; settings?: Settings }): string {
+  /* `d.title` carries the stored placeholder for an untitled document, which
+     would otherwise beat the heading the writer can actually recognise. */
+  const stored = d.title && d.title !== "Untitled document" ? d.title : "";
+  const titled = (d.settings?.title as string) || stored;
+  if (titled.trim()) return titled.trim();
+  const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(d.source ?? "")?.[1];
+  if (heading?.trim()) return heading.trim().slice(0, 80);
+  const firstLine = (d.source ?? "").split("\n").find((l) => l.trim());
+  return firstLine ? firstLine.trim().slice(0, 60) : "Untitled document";
+}
+
+export function summariseStoredDoc(d: StoredDoc): StoredDocMeta {
+  return {
+    id: d.id,
+    title: docLabel(d),
+    updatedAt: d.updatedAt ?? 0,
+    words: (d.source?.trim().match(/\S+/g) ?? []).length,
+  };
+}
+
 /** The slot every reader had before the workspace existed — still the
     default, so nobody's document moves on upgrade. */
 export const CURRENT = "current";
 let timer: ReturnType<typeof setTimeout> | null = null;
 let lastSavedAt = 0;
+
+let writeQueue: Promise<unknown> = Promise.resolve();
+/** Serialize IndexedDB document writes + switches so a slow save on doc A can
+    never interleave and clobber doc B. */
+export function runSerializedWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const next = writeQueue.then(fn, fn);
+  writeQueue = next.catch(() => undefined);
+  return next;
+}
+
+export function cancelPendingAutosave(): void {
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+}
 
 /* Which document is live. lib/workspace.ts owns the switching; persistence
    only needs to know where to write, and a stale id here would autosave one
@@ -104,7 +156,17 @@ export function setActiveDocId(id: string): void {
   activeId = id || CURRENT;
 }
 
-export async function persistNow(): Promise<number> {
+export async function writeDocRecord(doc: StoredDoc): Promise<void> {
+  const d = await open();
+  const tx = d.transaction(["documents", "docMeta"], "readwrite");
+  await Promise.all([
+    tx.objectStore("documents").put(doc),
+    tx.objectStore("docMeta").put(summariseStoredDoc(doc)),
+    tx.done,
+  ]);
+}
+
+async function persistNowUnlocked(): Promise<number> {
   flushActiveLiveEdit(); // any pending manuscript edit reaches the source first
   const { source, settings, attachments } = useDocStore.getState();
   const doc: StoredDoc = {
@@ -115,20 +177,26 @@ export async function persistNow(): Promise<number> {
     attachments,
     updatedAt: Date.now(),
   };
-  await (await open()).put("documents", doc);
+  await writeDocRecord(doc);
   lastSavedAt = doc.updatedAt;
   return doc.updatedAt;
+}
+
+export function persistNow(): Promise<number> {
+  cancelPendingAutosave();
+  return runSerializedWrite(persistNowUnlocked);
 }
 
 export function savedAt(): number {
   return lastSavedAt;
 }
 
-/** Restore the live document; true when something was restored. */
+/** Restore the live document; true when a stored slot exists (including an
+    explicitly blank document — only a brand-new empty DB returns false). */
 export async function restoreSession(): Promise<boolean> {
   try {
     const doc = await (await open()).get("documents", activeId);
-    if (!doc || (!doc.source && !doc.settings?.title)) return false;
+    if (!doc) return false;
     useDocStore.getState().replaceDocument({
       source: doc.source,
       settings: doc.settings,
@@ -144,16 +212,22 @@ export async function restoreSession(): Promise<boolean> {
 /** Debounced autosave, armed once by the shell. Returns the unsubscribe. */
 export function armAutosave(onSaved?: (at: number) => void): () => void {
   const unsub = useDocStore.subscribe((s, prev) => {
+    if (s.lastChangeOrigin === "boot") {
+      cancelPendingAutosave();
+      return;
+    }
     if (
       s.source === prev.source &&
       s.settings === prev.settings &&
       s.attachments === prev.attachments
-    )
+    ) {
       return;
-    if (timer) clearTimeout(timer);
+    }
+    cancelPendingAutosave();
     timer = setTimeout(async () => {
+      timer = null;
       try {
-        const at = await persistNow();
+        const at = await runSerializedWrite(persistNowUnlocked);
         onSaved?.(at);
       } catch {
         /* quota/private-mode — the wire ticker shows unsaved state instead */
@@ -162,6 +236,6 @@ export function armAutosave(onSaved?: (at: number) => void): () => void {
   });
   return () => {
     unsub();
-    if (timer) clearTimeout(timer);
+    cancelPendingAutosave();
   };
 }

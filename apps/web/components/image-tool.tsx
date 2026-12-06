@@ -11,6 +11,7 @@
    hook the integrator wires into the editor: a clipboard image attaches and
    inserts the marker instead of pasting bytes. */
 import type { EditorView } from "@codemirror/view";
+import * as Toolbar from "@radix-ui/react-toolbar";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useRef } from "react";
 import { captionForFile, insertFigure, processImageFile } from "@/lib/attachments";
@@ -87,29 +88,47 @@ export function handleImagePaste(e: ClipboardEvent, view: EditorView): boolean {
 }
 
 /** Toolbar-mountable image tool: the plate button plus its hidden picker. */
-export function ImageTool({ view }: { view: EditorView | null }) {
+export function ImageTool({
+  view,
+  insideToolbar = false,
+}: {
+  view: EditorView | null;
+  insideToolbar?: boolean;
+}) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const btn = (
+    <button
+      type="button"
+      className={TB}
+      aria-label="Insert image from file"
+      onClick={() => {
+        if (view) inputRef.current?.click();
+      }}
+    >
+      {imageIcon}
+    </button>
+  );
+  const tip = (
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>
+        {insideToolbar ? <Toolbar.Button asChild>{btn}</Toolbar.Button> : btn}
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content sideOffset={6} className={TIP} style={{ boxShadow: "var(--elev-m)" }}>
+          Insert image from file
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  );
   return (
-    <Tooltip.Provider delayDuration={350} skipDelayDuration={500}>
-      <Tooltip.Root>
-        <Tooltip.Trigger asChild>
-          <button
-            type="button"
-            className={TB}
-            aria-label="Insert image from file"
-            onClick={() => {
-              if (view) inputRef.current?.click();
-            }}
-          >
-            {imageIcon}
-          </button>
-        </Tooltip.Trigger>
-        <Tooltip.Portal>
-          <Tooltip.Content sideOffset={6} className={TIP} style={{ boxShadow: "var(--elev-m)" }}>
-            Insert image from file
-          </Tooltip.Content>
-        </Tooltip.Portal>
-      </Tooltip.Root>
+    <>
+      {insideToolbar ? (
+        tip
+      ) : (
+        <Tooltip.Provider delayDuration={350} skipDelayDuration={500}>
+          {tip}
+        </Tooltip.Provider>
+      )}
       <input
         ref={inputRef}
         type="file"
@@ -124,6 +143,6 @@ export function ImageTool({ view }: { view: EditorView | null }) {
           void attachAndInsert(view, file, captionForFile(file.name));
         }}
       />
-    </Tooltip.Provider>
+    </>
   );
 }

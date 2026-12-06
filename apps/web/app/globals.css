@@ -100,16 +100,20 @@
   --ease-desk: var(--ease);
 }
 
-/* The shell is a fixed viewport, never a scrolling document (see src/app.css
-   for the full account of why overflow must sit on <html>). */
-html,
-body {
+/* App shells (/studio, /pdf) pin the viewport so source and preview scroll
+   independently; the landing page (/) has no [data-shell] and uses native
+   window scrolling. */
+html:has([data-shell]),
+body:has([data-shell]) {
   height: 100%;
   overflow: hidden;
 }
+body:has([data-shell]) {
+  height: 100dvh;
+}
 body {
   margin: 0;
-  height: 100dvh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -118,7 +122,6 @@ body {
   font-family: var(--sans);
   font-size: 13px;
   letter-spacing: 0.004em;
-  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-synthesis: none;
@@ -185,15 +188,19 @@ select:focus-visible {
     0 3px 8px rgba(18, 18, 16, 0.2),
     0 18px 44px rgba(18, 18, 16, 0.18);
   margin: 0 auto 32px;
+}
+/* Only animate pages in when entering a document (first load / document switch),
+   never on incremental 420ms typing swaps where proofIn caused constant flicker. */
+.df-deck-entering .pagedjs_page {
   animation: proofIn var(--dur2) var(--ease) backwards;
 }
-.pagedjs_page:nth-child(n + 2) {
+.df-deck-entering .pagedjs_page:nth-child(n + 2) {
   animation-delay: 60ms;
 }
-.pagedjs_page:nth-child(n + 3) {
+.df-deck-entering .pagedjs_page:nth-child(n + 3) {
   animation-delay: 120ms;
 }
-.pagedjs_page:nth-child(n + 4) {
+.df-deck-entering .pagedjs_page:nth-child(n + 4) {
   animation-delay: 180ms;
 }
 @keyframes proofIn {
@@ -527,10 +534,72 @@ body[data-focus] header[data-chrome] .btn-ghost {
 [data-df-motion="rise"][data-state="open"] {
   animation: df-rise var(--dur) var(--ease);
 }
+@keyframes df-drawer-in {
+  from {
+    transform: translateX(-14px);
+    opacity: 0;
+  }
+}
+@keyframes df-drawer-right-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.df-accent-well::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.df-accent-well::-webkit-color-swatch {
+  border: 0;
+  border-radius: var(--rm);
+}
+.df-accent-well::-moz-color-swatch {
+  border: 0;
+  border-radius: var(--rm);
+}
+@keyframes df-toast-in {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+}
+@keyframes df-pop-in {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+}
 
 /* The empty state — a blank sheet laid out line by line (the classic
    #emptyState stagger: rise at the compositional speed, delays inline
    per line, `backwards` so a delayed line waits unseen for its turn). */
 .df-es-rise {
   animation: df-rise var(--dur2) var(--ease) backwards;
+}
+
+/* Accessible & responsive desktop split handle between Source and Preview */
+[data-split-handle] {
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+  width: 1px;
+  background: var(--line);
+  z-index: 2;
+  transition: background-color 140ms var(--ease);
+}
+[data-split-handle]::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+[data-split-handle]:hover,
+[data-split-handle]:focus-visible,
+[data-split-handle][data-dragging="true"] {
+  background: var(--focus);
+  outline: none;
+}
+@media (max-width: 899.98px) {
+  [data-split-handle] {
+    display: none;
+  }
 }

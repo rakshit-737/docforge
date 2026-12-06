@@ -17,13 +17,20 @@
    ============================================================ */
 import { create } from "zustand";
 import { toast } from "./find";
+import { docHistory } from "./history";
 import {
   activeDocId,
   CURRENT,
+  cancelPendingAutosave,
   docforgeDB,
+  docLabel,
   persistNow,
+  runSerializedWrite,
   type StoredDoc,
+  type StoredDocMeta,
   setActiveDocId,
+  summariseStoredDoc,
+  writeDocRecord,
 } from "./persistence";
 import { forgetOpenFile } from "./project-file";
 import { defaultSettings, type Settings } from "./settings";
@@ -32,40 +39,24 @@ import { clearVersions } from "./versions";
 
 const ACTIVE_KEY = "docforge.activeDoc";
 
-export interface DocSummary {
-  id: string;
-  title: string;
-  updatedAt: number;
-  words: number;
-}
-
-/** What to call a document in the rack. The document's own title field comes
-    first (it is what the cover and the masthead print), then its opening
-    heading — a rack where everything reads "Untitled document" would be no
-    rack at all, and the first heading is what a writer actually recognises. */
-export function docLabel(d: { title?: string; source?: string; settings?: Settings }): string {
-  /* `d.title` carries the stored placeholder for an untitled document, which
-     would otherwise beat the heading the writer can actually recognise. */
-  const stored = d.title && d.title !== "Untitled document" ? d.title : "";
-  const titled = (d.settings?.title as string) || stored;
-  if (titled.trim()) return titled.trim();
-  const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(d.source ?? "")?.[1];
-  if (heading?.trim()) return heading.trim().slice(0, 80);
-  const firstLine = (d.source ?? "").split("\n").find((l) => l.trim());
-  return firstLine ? firstLine.trim().slice(0, 60) : "Untitled document";
-}
-
-const summarise = (d: StoredDoc): DocSummary => ({
-  id: d.id,
-  title: docLabel(d),
-  updatedAt: d.updatedAt ?? 0,
-  words: (d.source?.trim().match(/\S+/g) ?? []).length,
-});
+export type DocSummary = StoredDocMeta;
+export { docLabel };
 
 export async function listDocuments(): Promise<DocSummary[]> {
   try {
-    const all = await (await docforgeDB()).getAll("documents");
-    return all.map(summarise).sort((a, b) => b.updatedAt - a.updatedAt);
+    const db = await docforgeDB();
+    let metas = await db.getAll("docMeta");
+    if (metas.length === 0) {
+      const count = await db.count("documents");
+      if (count > 0) {
+        const all = await db.getAll("documents");
+        metas = all.map(summariseStoredDoc);
+        const tx = db.transaction("docMeta", "readwrite");
+        for (const m of metas) void tx.store.put(m);
+        await tx.done;
+      }
+    }
+    return metas.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
     return [];
   }
@@ -91,28 +82,31 @@ export function readActive(): string {
 }
 
 /** Write the live document to its slot, then point everything at another one
-    and load it. The save happens FIRST: switching must never be the thing
-    that loses a paragraph. */
+    and load it. Serialized behind persistNow() + cancelPendingAutosave() so
+    a slow autosave on doc A can never overwrite doc B. */
 export async function switchTo(id: string): Promise<boolean> {
   if (id === activeDocId()) return true;
+  cancelPendingAutosave();
   try {
     await persistNow();
   } catch {
     /* storage refused — carry on rather than trapping the reader here */
   }
-  const doc = await (await docforgeDB()).get("documents", id);
-  if (!doc) return false;
-  /* The file handle belonged to the document we are leaving; carrying it
-     across would let a save write one manuscript over another's file. */
-  forgetOpenFile();
-  setActiveDocId(id);
-  rememberActive(id);
-  useDocStore.getState().replaceDocument({
-    source: doc.source,
-    settings: doc.settings,
-    attachments: doc.attachments,
+  return runSerializedWrite(async () => {
+    const doc = await (await docforgeDB()).get("documents", id);
+    if (!doc) return false;
+    /* The file handle belonged to the document we are leaving; carrying it
+       across would let a save write one manuscript over another's file. */
+    forgetOpenFile();
+    setActiveDocId(id);
+    rememberActive(id);
+    useDocStore.getState().replaceDocument({
+      source: doc.source,
+      settings: doc.settings,
+      attachments: doc.attachments,
+    });
+    return true;
   });
-  return true;
 }
 
 /** Start a document beside the current one — nothing is replaced. */
@@ -121,31 +115,34 @@ export async function createDocument(seed?: {
   settings?: Partial<Settings>;
   attachments?: Record<string, unknown>;
   title?: string;
-}): Promise<DocSummary> {
+}): Promise<StoredDocMeta> {
+  cancelPendingAutosave();
   try {
     await persistNow();
   } catch {}
-  const id = newId();
-  const settings = { ...defaultSettings(), ...(seed?.settings ?? {}) } as Settings;
-  if (seed?.title) (settings as Record<string, unknown>).title = seed.title;
-  const doc: StoredDoc = {
-    id,
-    title: (settings.title as string) || "Untitled document",
-    source: seed?.source ?? "",
-    settings,
-    attachments: seed?.attachments ?? {},
-    updatedAt: Date.now(),
-  };
-  await (await docforgeDB()).put("documents", doc);
-  forgetOpenFile();
-  setActiveDocId(id);
-  rememberActive(id);
-  useDocStore.getState().replaceDocument({
-    source: doc.source,
-    settings: doc.settings,
-    attachments: doc.attachments,
+  return runSerializedWrite(async () => {
+    const id = newId();
+    const settings = { ...defaultSettings(), ...(seed?.settings ?? {}) } as Settings;
+    if (seed?.title) (settings as Record<string, unknown>).title = seed.title;
+    const doc: StoredDoc = {
+      id,
+      title: (settings.title as string) || "Untitled document",
+      source: seed?.source ?? "",
+      settings,
+      attachments: seed?.attachments ?? {},
+      updatedAt: Date.now(),
+    };
+    await writeDocRecord(doc);
+    forgetOpenFile();
+    setActiveDocId(id);
+    rememberActive(id);
+    useDocStore.getState().replaceDocument({
+      source: doc.source,
+      settings: doc.settings,
+      attachments: doc.attachments,
+    });
+    return summariseStoredDoc(doc);
   });
-  return summarise(doc);
 }
 
 /** A copy of a document, opened. */
@@ -163,40 +160,68 @@ export async function duplicateDocument(id: string): Promise<DocSummary | null> 
 
 /** Delete a document and its timeline. Returns the id now live. */
 export async function deleteDocument(id: string): Promise<string> {
-  const db = await docforgeDB();
-  await db.delete("documents", id);
-  await clearVersions(id);
-  if (id !== activeDocId()) return activeDocId();
-  const rest = await listDocuments();
-  const next = rest[0];
-  if (next) {
-    setActiveDocId(next.id);
-    rememberActive(next.id);
-    const doc = await db.get("documents", next.id);
-    if (doc) {
-      useDocStore.getState().replaceDocument({
-        source: doc.source,
-        settings: doc.settings,
-        attachments: doc.attachments,
-      });
+  cancelPendingAutosave();
+  return runSerializedWrite(async () => {
+    const db = await docforgeDB();
+    const tx = db.transaction(["documents", "docMeta"], "readwrite");
+    await Promise.all([
+      tx.objectStore("documents").delete(id),
+      tx.objectStore("docMeta").delete(id),
+      tx.done,
+    ]);
+    await clearVersions(id);
+    docHistory.clear(id);
+    if (id !== activeDocId()) return activeDocId();
+    const rest = await listDocuments();
+    const next = rest[0];
+    if (next) {
+      setActiveDocId(next.id);
+      rememberActive(next.id);
+      const doc = await db.get("documents", next.id);
+      if (doc) {
+        useDocStore.getState().replaceDocument({
+          source: doc.source,
+          settings: doc.settings,
+          attachments: doc.attachments,
+        });
+      }
+      return next.id;
     }
-    return next.id;
-  }
-  /* The last one went: start a blank so the desk is never empty of a slot to
-     write in, and so the next autosave has somewhere to land. */
-  const fresh = await createDocument({ source: "" });
-  return fresh.id;
+    /* The last one went: start a blank so the desk is never empty of a slot to
+       write in, and so the next autosave has somewhere to land. */
+    const blankId = newId();
+    const blank: StoredDoc = {
+      id: blankId,
+      title: "Untitled document",
+      source: "",
+      settings: defaultSettings(),
+      attachments: {},
+      updatedAt: Date.now(),
+    };
+    await writeDocRecord(blank);
+    forgetOpenFile();
+    setActiveDocId(blankId);
+    rememberActive(blankId);
+    useDocStore.getState().replaceDocument({
+      source: blank.source,
+      settings: blank.settings,
+      attachments: blank.attachments,
+    });
+    return blankId;
+  });
 }
 
 /** Rename by writing the document's own title field — the same value the
     cover and the masthead read, so there is only ever one name. */
 export async function renameDocument(id: string, title: string): Promise<void> {
-  const db = await docforgeDB();
-  const doc = await db.get("documents", id);
-  if (!doc) return;
-  const settings = { ...doc.settings, title } as Settings;
-  await db.put("documents", { ...doc, title, settings, updatedAt: Date.now() });
-  if (id === activeDocId()) useDocStore.getState().patchSettings({ title });
+  await runSerializedWrite(async () => {
+    const db = await docforgeDB();
+    const doc = await db.get("documents", id);
+    if (!doc) return;
+    const settings = { ...doc.settings, title } as Settings;
+    await writeDocRecord({ ...doc, title, settings, updatedAt: Date.now() });
+    if (id === activeDocId()) useDocStore.getState().patchSettings({ title }, "boot");
+  });
 }
 
 /* ---------------- the roster, for the chrome ---------------- */

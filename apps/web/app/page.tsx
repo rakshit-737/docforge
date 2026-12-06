@@ -1,4 +1,5 @@
 import katex from "katex";
+import "katex/dist/katex.min.css";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import "./landing.css";
@@ -391,46 +392,12 @@ function TitleBlockCompact({ sheet }: { sheet: number }) {
 export default function Home() {
   const eq = katex.renderToString(EQUATION, { displayMode: true, throwOnError: false });
   return (
-    <main className="sheet-root flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <main className="sheet-root flex flex-col">
       {/* biome-ignore lint/security/noDangerouslySetInnerHtml: a static HTML comment — the direction contract, auditable in the built page */}
       <div hidden dangerouslySetInnerHTML={{ __html: CONTRACT }} />
       {/* The product's own document stylesheet — the page on sheet 1 and the
           print fragments on sheet 2 are set in it, exactly as the studio sets them. */}
       <link rel="stylesheet" href="/doc.css" precedence="default" />
-      {/* The stamp's impression: a rubber stamp never prints a clean edge. One filter, both stamps. */}
-      <svg
-        width="0"
-        height="0"
-        aria-hidden="true"
-        focusable="false"
-        style={{ position: "absolute" }}
-      >
-        <defs>
-          <filter
-            id="ink-rough"
-            x="-4%"
-            y="-8%"
-            width="108%"
-            height="116%"
-            colorInterpolationFilters="sRGB"
-          >
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.85"
-              numOctaves="2"
-              seed="11"
-              result="n"
-            />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="n"
-              scale="2.4"
-              xChannelSelector="R"
-              yChannelSelector="G"
-            />
-          </filter>
-        </defs>
-      </svg>
 
       {/* ---------- sheet 1 — general arrangement ---------- */}
       <Frame className="ga" label="Sheet 1 of 3 — general arrangement">
@@ -479,9 +446,11 @@ export default function Home() {
         </ol>
 
         <div className="drawing-wrap">
-          <div className="drawing">
-            <AssignmentPage />
-            <Dimensions />
+          <div className="drawing-box">
+            <div className="drawing">
+              <AssignmentPage />
+              <Dimensions />
+            </div>
           </div>
         </div>
 
@@ -521,7 +490,9 @@ export default function Home() {
             <span className="v">D</span>
           </div>
           <div className="links">
-            <a href="/classic/">Single-file edition — one HTML file, yours forever</a>
+            <a href="https://rakshit-737.github.io/docforge/classic/" rel="noopener noreferrer">
+              Single-file edition — one HTML file, yours forever
+            </a>
             <Link href="/pdf">PDF bench — patch a finished PDF in place</Link>
           </div>
         </section>
@@ -535,7 +506,7 @@ export default function Home() {
         </header>
 
         <div className="details">
-          <div className="detail">
+          <div id="detail-a" className="detail">
             <div className="d-label lt">
               <b>
                 <i className="balloon" aria-hidden="true">
@@ -591,7 +562,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="detail">
+          <div id="detail-b" className="detail">
             <div className="d-label lt">
               <b>
                 <i className="balloon" aria-hidden="true">
@@ -628,7 +599,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="detail">
+          <div id="detail-c" className="detail">
             <div className="d-label lt">
               <b>
                 <i className="balloon" aria-hidden="true">
@@ -833,8 +804,11 @@ export default function Home() {
               Approved for construction. Open the studio and start typing.
             </p>
             <p className="alt lt">
-              Prefer no install? The <a href="/classic/">single-file edition</a> is one HTML
-              document, yours forever. Have a finished PDF to patch? The{" "}
+              Prefer no install? The{" "}
+              <a href="https://rakshit-737.github.io/docforge/classic/" rel="noopener noreferrer">
+                single-file edition
+              </a>{" "}
+              is one HTML document, yours forever. Have a finished PDF to patch? The{" "}
               <Link href="/pdf">PDF bench</Link>.
             </p>
           </div>

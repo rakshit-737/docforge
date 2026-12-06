@@ -4,8 +4,9 @@
    deck, page-observer retirement, folio bookkeeping and fit/manual zoom. React
    never reconciles inside the deck; this class owns that DOM outright. */
 import type * as PagedNS from "pagedjs";
-import { loadDocCss, loadStudio, type StudioRuntime } from "./bootstrap";
+import { ensureSyntaxForSource, loadDocCss, loadStudio, type StudioRuntime } from "./bootstrap";
 import type { LiveEdit, LiveEditView } from "./live-edit";
+import { sanitizeRenderedHtml } from "./sanitize";
 import type { Settings } from "./settings";
 import { installedFontCss } from "./user-fonts";
 
@@ -14,6 +15,54 @@ type PagedFlow = { pages?: PagedPage[]; total: number };
 
 let handlersRegistered = false;
 let tickerTarget: ((n: number) => void) | null = null;
+let lastUserFontCss = "";
+
+function syncUserFontStyleTag(): void {
+  if (typeof document === "undefined") return;
+  const css = installedFontCss();
+  if (css === lastUserFontCss && document.querySelector("style[data-df-user-fonts]")) return;
+  lastUserFontCss = css;
+  let tag = document.querySelector<HTMLStyleElement>("style[data-df-user-fonts]");
+  if (!css) {
+    tag?.remove();
+    return;
+  }
+  if (!tag) {
+    tag = document.createElement("style");
+    tag.setAttribute("data-df-user-fonts", "");
+    document.head.appendChild(tag);
+  }
+  tag.textContent = css;
+}
+
+async function ensureActiveFontsLoaded(
+  Engine: StudioRuntime["Engine"],
+  settings: Settings,
+): Promise<void> {
+  if (typeof document === "undefined" || !("fonts" in document)) return;
+  const fams = new Set<string>([
+    "DocForge Mono",
+    "DocForge Sans",
+    "DocForge Serif",
+    "DocForge Inter",
+  ]);
+  for (const key of [settings.fontHead, settings.fontBody]) {
+    if (!key || key === "theme") continue;
+    const raw = String(key);
+    const face = Engine.FACES[raw];
+    if (face?.name) fams.add(face.name);
+    else if (raw.startsWith("sys:")) fams.add(raw.slice(4));
+    else fams.add(raw);
+  }
+  const loads = [...fams].flatMap((fam) => [
+    document.fonts.load(`400 12px "${fam.replace(/"/g, "")}"`),
+    document.fonts.load(`700 12px "${fam.replace(/"/g, "")}"`),
+  ]);
+  await Promise.race([
+    Promise.allSettled([...loads, document.fonts.ready]),
+    new Promise((r) => setTimeout(r, 900)),
+  ]);
+}
 
 function registerHandlers(Paged: typeof PagedNS) {
   if (handlersRegistered) return;
@@ -92,17 +141,22 @@ function registerHandlers(Paged: typeof PagedNS) {
         el.style.setProperty("--df-foot", JSON.stringify(txt));
       });
 
-      const esc = (s: string) => CSS.escape(s);
-      els.forEach((el) =>
-        el.querySelectorAll('.toc a[href^="#"]').forEach((a) => {
+      const idToFolio = new Map<string, string>();
+      for (const el of els) {
+        const fol = folio.get(el) || "";
+        for (const node of el.querySelectorAll("[id]")) {
+          if (node.id && !idToFolio.has(node.id)) idToFolio.set(node.id, fol);
+        }
+      }
+      for (const el of els) {
+        for (const a of el.querySelectorAll('.toc a[href^="#"]')) {
           const id = (a.getAttribute("href") || "").slice(1);
-          const host = els.find((pe) => pe.querySelector(`#${esc(id)}`));
           (a as HTMLElement).style.setProperty(
             "--df-tocnum",
-            JSON.stringify(host ? folio.get(host) || "" : ""),
+            JSON.stringify(idToFolio.get(id) || ""),
           );
-        }),
-      );
+        }
+      }
     }
   }
 
@@ -166,12 +220,15 @@ export interface PreviewEvents {
   onBusy: (busy: boolean) => void;
   onZoomPct: (pct: number) => void;
   onRendered?: () => void;
+  onError?: (error: unknown) => void;
+  onStaleLiveEdit?: () => void;
 }
 
 type RenderRequest = {
   source: string;
   settings: Settings;
   attachments: Record<string, unknown>;
+  animate?: boolean;
 };
 
 type RenderWaiter = {
@@ -184,12 +241,14 @@ export class PreviewController {
   private previewer: InstanceType<typeof PagedNS.Previewer> | null = null;
   private rendering = false;
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
+  private dirty = false;
   /* Keep only the newest render request. Typing can produce several source
      updates while Paged.js is still laying out the previous one; paginating
      every intermediate snapshot makes the UI feel sticky and used to leave
      older callers waiting forever when the pending callback was overwritten. */
   private queuedRender: RenderRequest | null = null;
   private queuedWaiters: RenderWaiter[] = [];
+  private cachedPages: HTMLElement[] = [];
   private pageInfo = "";
   private zoomPercent = -1;
   private scrollFrame: number | null = null;
@@ -231,19 +290,52 @@ export class PreviewController {
   /** Debounced source-edit path — 420ms, the classic cadence. */
   schedule(run: () => Promise<void> | void, delay = 420) {
     if (this.destroyed) return;
+    this.dirty = true;
     if (this.renderTimer) clearTimeout(this.renderTimer);
-    this.renderTimer = setTimeout(run, delay);
+    this.renderTimer = setTimeout(() => {
+      this.renderTimer = null;
+      void run();
+    }, delay);
   }
 
   attachLiveEdit(le: LiveEdit | null) {
     this.liveEdit = le;
   }
 
-  async render(source: string, settings: Settings, attachments: Record<string, unknown>) {
+  /** Flush any scheduled or in-flight compose before exports read lastContentEl
+      or print the deck (matches classic ensureFresh). */
+  async ensureFresh(
+    source: string,
+    settings: Settings,
+    attachments: Record<string, unknown>,
+  ): Promise<void> {
+    if (this.destroyed) return;
+    this.liveEdit?.flush();
+    if (this.renderTimer) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = null;
+      this.dirty = true;
+    }
+    if (this.dirty || this.rendering || this.queuedRender || !this.lastContentEl) {
+      await this.render(source, settings, attachments, { animate: false });
+    }
+  }
+
+  async render(
+    source: string,
+    settings: Settings,
+    attachments: Record<string, unknown>,
+    opts?: { animate?: boolean },
+  ) {
     if (this.destroyed) return;
     if (this.rendering) {
       return new Promise<void>((resolve, reject) => {
-        this.queuedRender = { source, settings, attachments };
+        this.queuedRender = {
+          source,
+          settings,
+          attachments,
+          animate: this.queuedRender?.animate || opts?.animate,
+        };
         this.queuedWaiters.push({ resolve, reject });
       });
     }
@@ -251,19 +343,21 @@ export class PreviewController {
       clearTimeout(this.renderTimer);
       this.renderTimer = null;
     }
+    this.dirty = false;
     /* Any manuscript edit still pending reaches the source first (classic
-       doRender flushes before Engine.render). The deck's compose() flushes
-       before reading the store, making this a no-op on that path; on a
-       direct render() call a flush here may re-schedule a trailing compose
-       with the fresher source — deliberately left alive, since this pass
-       composes the `source` the caller already captured. */
+       doRender flushes before Engine.render). */
     this.liveEdit?.flush();
     this.rendering = true;
     this.events.onBusy(true);
     tickerTarget = (n) => this.publishPageInfo(`p. ${n}…`);
     // where is the reader, and where is their caret? restored after the swap
     const view: LiveEditView | null = this.liveEdit?.captureView() ?? null;
+    const liveVersionAtStart = this.liveEdit?.version ?? 0;
+    const prevPreviewer = this.previewer;
+    let nextPreviewer: InstanceType<typeof PagedNS.Previewer> | null = null;
+    let stage: HTMLDivElement | null = null;
     try {
+      await ensureSyntaxForSource(source);
       this.runtime ??= await loadStudio();
       const { Engine, Paged } = this.runtime;
       registerHandlers(Paged);
@@ -274,34 +368,51 @@ export class PreviewController {
         settings,
         attachments as Parameters<typeof Engine.render>[2],
       );
+      sanitizeRenderedHtml(doc);
       this.lastContentEl = (doc.querySelector(".content")?.cloneNode(true) as HTMLElement) ?? null;
-      /* The reader's own typefaces ride in as @font-face rules on the same
-         stylesheet, so the preview and the printed PDF draw the real outlines
-         rather than a fallback (§8.2). Empty when none are installed. */
-      const css = docCssText + Engine.dynamicCss(settings) + installedFontCss();
+
+      /* User fonts sit in a dedicated <style data-df-user-fonts> in <head> so
+         Paged.js's csstree does not re-parse megabytes of base64 TTFs on every keystroke. */
+      syncUserFontStyleTag();
+      await ensureActiveFontsLoaded(Engine, settings);
+
+      const css = docCssText + Engine.dynamicCss(settings);
 
       /* Compose the new galleys offscreen while the old ones stay on the
          stone — the reader never sees a blank deck and the scroll container
          never collapses. */
-      const oldPreviewer = this.previewer;
       const oldStyles = [...document.querySelectorAll("style[data-pagedjs-inserted-styles]")];
-      const stage = document.createElement("div");
+      stage = document.createElement("div");
       stage.style.cssText = "position:absolute;left:-100000px;top:0;";
       if (this.deck.style.zoom) stage.style.zoom = this.deck.style.zoom;
       this.scroller.appendChild(stage);
-      this.previewer = new Paged.Previewer();
+      nextPreviewer = new Paged.Previewer();
       const url = URL.createObjectURL(new Blob([css], { type: "text/css" }));
       let flow: PagedFlow;
       try {
-        flow = (await this.previewer.preview(doc.outerHTML, [url], stage)) as PagedFlow;
+        flow = (await nextPreviewer.preview(doc.outerHTML, [url], stage)) as PagedFlow;
       } finally {
         URL.revokeObjectURL(url);
       }
       if (this.destroyed) {
         try {
           (flow.pages || []).forEach((p) => p.removeListeners?.());
+          (nextPreviewer as unknown as { polisher: { destroy(): void } }).polisher.destroy();
         } catch {}
         stage.remove();
+        return;
+      }
+      /* If the user continued typing into the manuscript DOM while Paged.js
+         was paginating asynchronously, do NOT stomp their live typing; discard
+         this stale layout and let a fresh pass compose from latest source. */
+      if ((this.liveEdit?.version ?? 0) > liveVersionAtStart) {
+        try {
+          (flow.pages || []).forEach((p) => p.removeListeners?.());
+          (nextPreviewer as unknown as { polisher: { destroy(): void } }).polisher.destroy();
+        } catch {}
+        stage.remove();
+        this.dirty = true;
+        this.events.onStaleLiveEdit?.();
         return;
       }
       /* The flow is final — retire every page's resize observer before live
@@ -309,12 +420,18 @@ export class PreviewController {
       try {
         (flow.pages || []).forEach((p) => p.removeListeners?.());
       } catch {}
+      const shouldAnimate = opts?.animate ?? this.pageTotal === 0;
+      this.deck.classList.toggle("df-deck-entering", shouldAnimate);
       this.deck.innerHTML = "";
       while (stage.firstChild) this.deck.appendChild(stage.firstChild);
       stage.remove();
-      if (oldPreviewer) {
+      stage = null;
+      this.previewer = nextPreviewer;
+      nextPreviewer = null;
+      this.cachedPages = [...this.deck.querySelectorAll<HTMLElement>(".pagedjs_page")];
+      if (prevPreviewer) {
         try {
-          (oldPreviewer as unknown as { polisher: { destroy(): void } }).polisher.destroy();
+          (prevPreviewer as unknown as { polisher: { destroy(): void } }).polisher.destroy();
         } catch {}
       }
       oldStyles.forEach((s) => {
@@ -329,6 +446,16 @@ export class PreviewController {
       this.liveEdit?.restoreView(view);
       this.updatePageIndicator();
       this.events.onRendered?.();
+    } catch (err) {
+      stage?.remove();
+      if (nextPreviewer) {
+        try {
+          (nextPreviewer as unknown as { polisher: { destroy(): void } }).polisher.destroy();
+        } catch {}
+      }
+      this.previewer = prevPreviewer;
+      this.events.onError?.(err);
+      throw err;
     } finally {
       this.rendering = false;
       this.events.onBusy(false);
@@ -338,7 +465,9 @@ export class PreviewController {
       this.queuedRender = null;
       this.queuedWaiters = [];
       if (next) {
-        void this.render(next.source, next.settings, next.attachments).then(
+        void this.render(next.source, next.settings, next.attachments, {
+          animate: next.animate,
+        }).then(
           () => waiters.forEach(({ resolve }) => resolve()),
           (error) => waiters.forEach(({ reject }) => reject(error)),
         );
@@ -350,7 +479,8 @@ export class PreviewController {
   updatePageIndicator() {
     if (this.destroyed || !this.pageTotal) return;
     const top = this.scroller.getBoundingClientRect().top + 8;
-    const pages = this.deck.querySelectorAll(".pagedjs_page");
+    const pages = this.cachedPages;
+    if (!pages.length) return;
     let low = 0;
     let high = pages.length;
     while (low < high) {
