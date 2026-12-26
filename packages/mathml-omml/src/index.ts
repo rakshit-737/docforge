@@ -163,10 +163,10 @@ function dec(s: string): string {
     if (g.charAt(0) === "#") {
       const hex = g.charAt(1) === "x" || g.charAt(1) === "X";
       const cp = parseInt(hex ? g.slice(2) : g.slice(1), hex ? 16 : 10);
-      if (!isFinite(cp) || cp < 0 || cp > 0x10ffff) return m;
+      if (!Number.isFinite(cp) || cp < 0 || cp > 0x10ffff) return m;
       try {
         return String.fromCodePoint(cp);
-      } catch (e) {
+      } catch {
         return m;
       }
     }
@@ -184,7 +184,7 @@ const EMPTY_EL: Record<string, 1> = { mspace: 1, mprescripts: 1, none: 1, mglyph
 function parseXml(src: string): XmlNode {
   const doc: XmlNode = { name: "#doc", attrs: {}, kids: [] };
   const stack: XmlNode[] = [doc];
-  const top = () => stack[stack.length - 1]!;
+  const top = () => stack[stack.length - 1] ?? doc;
   const text = (t: string) => {
     if (t) top().kids.push({ name: "#text", attrs: {}, kids: [], text: t });
   };
@@ -240,7 +240,7 @@ function parseXml(src: string): XmlNode {
       // closing tag
       const nm = local(raw.slice(1).trim());
       for (let k = stack.length - 1; k > 0; k--) {
-        if (stack[k]!.name === nm) {
+        if (stack[k]?.name === nm) {
           stack.length = k;
           break;
         }
@@ -251,13 +251,15 @@ function parseXml(src: string): XmlNode {
     const selfClose = raw.charAt(raw.length - 1) === "/";
     const body = selfClose ? raw.slice(0, -1) : raw;
     const head = /^([^\s/>]+)([\s\S]*)$/.exec(body);
-    if (!head) continue;
-    const el: XmlNode = { name: local(head[1]!), attrs: {}, kids: [] };
+    if (!head?.[1]) continue;
+    const el: XmlNode = { name: local(head[1]), attrs: {}, kids: [] };
     const ar = /([^\s=/>]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
     let a: RegExpExecArray | null;
-    while ((a = ar.exec(head[2]!))) {
-      const v = a[3] !== undefined ? a[3] : a[4] !== undefined ? a[4] : a[5]!;
-      el.attrs[local(a[1]!)] = dec(v);
+    while ((a = ar.exec(head[2] ?? ""))) {
+      const attrName = a[1];
+      if (!attrName) continue;
+      const v = a[3] !== undefined ? a[3] : a[4] !== undefined ? a[4] : (a[5] ?? "");
+      el.attrs[local(attrName)] = dec(v);
     }
     top().kids.push(el);
     if (!selfClose && !EMPTY_EL[el.name]) stack.push(el);
@@ -309,7 +311,8 @@ const hasEl = (nd: XmlNode): boolean => nd.kids.some(isEl);
 function kidsOf(nd: XmlNode): XmlNode[] {
   const out: XmlNode[] = [];
   for (let i = 0; i < nd.kids.length; i++) {
-    const k = nd.kids[i]!;
+    const k = nd.kids[i];
+    if (!k) continue;
     if (k.name === "#text") {
       if (/\S/.test(k.text as string)) out.push(k);
       continue;
@@ -438,7 +441,8 @@ function render(atoms: Atom[]): string {
     pend = null;
   };
   for (let i = 0; i < atoms.length; i++) {
-    const a = atoms[i]!;
+    const a = atoms[i];
+    if (!a) continue;
     if (a.x !== undefined) {
       flush();
       out += a.x;
@@ -529,9 +533,11 @@ const fenced = (open: string, close: string, kids: XmlNode[], sep?: string): Xml
 function fenceGroup(list: XmlNode[]): XmlNode[] {
   const out: XmlNode[] = [];
   for (let i = 0; i < list.length; i++) {
-    const f = fenceChar(list[i]);
+    const item = list[i];
+    if (!item) continue;
+    const f = fenceChar(item);
     if (!f) {
-      out.push(list[i]!);
+      out.push(item);
       continue;
     }
 
@@ -570,7 +576,7 @@ function fenceGroup(list: XmlNode[]): XmlNode[] {
       out.push(fenced(f, "", list.slice(i + 1)));
       i = list.length;
     } else {
-      out.push(list[i]!); // lone glyph, keep it as text
+      out.push(item); // lone glyph, keep it as text
     }
   }
   return out;
@@ -684,13 +690,18 @@ function atomsOf(nodes: XmlNode[], ctx: Ctx): Atom[] {
   const items = fenceGroup(nodes.filter((nd) => !(isEl(nd) && DROP[nd.name])));
   const out: Atom[] = [];
   for (let i = 0; i < items.length; i++) {
-    const nary = naryOf(items[i]);
+    const curItem = items[i];
+    if (!curItem) continue;
+    const nary = naryOf(curItem);
     if (nary) {
       /* The structural fix: the integrand/summand belongs INSIDE <m:e>, not
          beside the n-ary as a sibling, or editing the limits in Word is odd. */
       const operand: XmlNode[] = [];
       let j = i + 1;
-      while (j < items.length && !isStop(items[j])) operand.push(items[j++]!);
+      while (j < items.length && !isStop(items[j])) {
+        const nextItem = items[j++];
+        if (nextItem) operand.push(nextItem);
+      }
       out.push({ x: emitNary(nary, operand, ctx) });
       i = j - 1;
       continue;
@@ -699,8 +710,11 @@ function atomsOf(nodes: XmlNode[], ctx: Ctx): Atom[] {
     if (at >= 0) {
       const arg: XmlNode[] = [];
       let j = at;
-      while (j < items.length && !isStop(items[j])) arg.push(items[j++]!);
-      const nm = arg.length ? emitList([items[i]!], ctx) : "";
+      while (j < items.length && !isStop(items[j])) {
+        const nextItem = items[j++];
+        if (nextItem) arg.push(nextItem);
+      }
+      const nm = arg.length ? emitList([curItem], ctx) : "";
       if (nm) {
         // a name with no argument is just a word
         out.push({
@@ -710,7 +724,7 @@ function atomsOf(nodes: XmlNode[], ctx: Ctx): Atom[] {
         continue;
       }
     }
-    emitNode(items[i]!, ctx, out);
+    emitNode(curItem, ctx, out);
   }
   return out;
 }
@@ -759,7 +773,7 @@ function emitNode(nd: XmlNode, ctx: Ctx, out: Atom[]): void {
   if (TRANSPARENT[nd.name] || (TOKEN[nd.name] && hasEl(nd))) {
     const sub = nd.attrs.mathvariant ? { mv: nd.attrs.mathvariant } : ctx;
     const inner = atomsOf(k, sub);
-    for (let i = 0; i < inner.length; i++) out.push(inner[i]!);
+    for (const atom of inner) out.push(atom);
     return;
   }
 
@@ -772,7 +786,7 @@ function emitNode(nd: XmlNode, ctx: Ctx, out: Atom[]): void {
       const t =
         nd.attrs.linebreak === "newline"
           ? spaceChars(2)
-          : spaceChars(parseFloat(nd.attrs.width!) || 0);
+          : spaceChars(parseFloat(nd.attrs.width ?? "") || 0);
       if (t) out.push({ p: rpr("", "p"), t: t });
       return;
     }
@@ -876,7 +890,7 @@ function emitNode(nd: XmlNode, ctx: Ctx, out: Atom[]): void {
     default: {
       /* Something we do not model — keep its content rather than lose the maths. */
       const inner = atomsOf(k, ctx);
-      for (let i = 0; i < inner.length; i++) out.push(inner[i]!);
+      for (const atom of inner) out.push(atom);
     }
   }
 }
@@ -886,9 +900,9 @@ function emitFenced(nd: XmlNode, ctx: Ctx): string {
   const many = nd.sep !== undefined && nd.kids.length > 1;
   const pr =
     "<m:dPr>" +
-    val("begChr", fix(nd.open!)) +
+    val("begChr", fix(nd.open ?? "")) +
     (nd.sep !== undefined ? val("sepChr", nd.sep) : "") +
-    val("endChr", fix(nd.close!)) +
+    val("endChr", fix(nd.close ?? "")) +
     "</m:dPr>";
   let body = "";
   if (many) for (let i = 0; i < nd.kids.length; i++) body += slot("m:e", nd.kids[i], ctx);
@@ -907,7 +921,7 @@ function emitOver(nd: XmlNode, k: XmlNode[], ctx: Ctx): string {
   if (ch && stretchy && BAR_TOP.indexOf(ch) >= 0) return bar("top", k[0], ctx);
   if (ch.length === 1 && ACC[ch] && (nd.attrs.accent === "true" || !stretchy))
     return (
-      "<m:acc><m:accPr>" + val("chr", ACC[ch]!) + "</m:accPr>" + slot("m:e", k[0], ctx) + "</m:acc>"
+      "<m:acc><m:accPr>" + val("chr", ACC[ch]) + "</m:accPr>" + slot("m:e", k[0], ctx) + "</m:acc>"
     );
   return "<m:limUpp>" + slot("m:e", k[0], ctx) + slot("m:lim", k[1], ctx) + "</m:limUpp>";
 }
@@ -944,11 +958,13 @@ function emitMulti(k: XmlNode[], ctx: Ctx): string {
     pre: XmlNode[] = [];
   let target = post;
   for (let i = 1; i < k.length; i++) {
-    if (k[i]!.name === "mprescripts") {
+    const kid = k[i];
+    if (!kid) continue;
+    if (kid.name === "mprescripts") {
       target = pre;
       continue;
     }
-    target.push(k[i]!);
+    target.push(kid);
   }
   const live = (nd: XmlNode | undefined): XmlNode | null => (nd && nd.name !== "none" ? nd : null);
   let core: string;
@@ -964,7 +980,7 @@ function emitMulti(k: XmlNode[], ctx: Ctx): string {
   } else if (live(post[1])) {
     core = "<m:sSup>" + slot("m:e", k[0], ctx) + slot("m:sup", post[1], ctx) + "</m:sSup>";
   } else {
-    core = emitList([k[0]!], ctx) || "<m:r><m:t/></m:r>";
+    core = emitList(k[0] ? [k[0]] : [], ctx) || "<m:r><m:t/></m:r>";
   }
   if (!pre.length) return core;
   return (
@@ -1002,12 +1018,14 @@ function emitTable(nd: XmlNode, rows: XmlNode[], ctx: Ctx): string {
   /* KaTeX gives `aligned` columnspacing="0em"; without this Word inserts its
      own gap and "a  = b" drifts apart from the alignment point. */
   const gap =
-    parseFloat(nd.attrs.columnspacing!) === 0 ? val("cGpRule", "3") + val("cGp", "0") : ""; // 3 = exactly, 0 = flush
+    parseFloat(nd.attrs.columnspacing ?? "") === 0 ? val("cGpRule", "3") + val("cGp", "0") : ""; // 3 = exactly, 0 = flush
   let out = "<m:m><m:mPr>" + gap + "<m:mcs>" + mcs + "</m:mcs></m:mPr>";
   for (let r = 0; r < cells.length; r++) {
     out += "<m:mr>";
-    for (let c = 0; c < cols; c++)
-      out += slot("m:e", cells[r]![c] ? kidsOf(cells[r]![c]!) : [], ctx);
+    for (let c = 0; c < cols; c++) {
+      const cell = cells[r]?.[c];
+      out += slot("m:e", cell ? kidsOf(cell) : [], ctx);
+    }
     out += "</m:mr>";
   }
   return out + "</m:m>";
@@ -1048,8 +1066,8 @@ function findMath(doc: XmlNode): XmlNode | null {
   let found: XmlNode | null = null;
   (function walk(nd: XmlNode) {
     for (let i = 0; i < nd.kids.length && !found; i++) {
-      const k = nd.kids[i]!;
-      if (!isEl(k)) continue;
+      const k = nd.kids[i];
+      if (!k || !isEl(k)) continue;
       if (k.name === "math") {
         found = k;
         return;
@@ -1068,7 +1086,7 @@ export function mmlToOmml(mathml: string | null | undefined): string | null {
     const doc = parseXml(mathml);
     const math = findMath(doc) || doc;
     inner = emitList(kidsOf(math), { mv: (math.attrs && math.attrs.mathvariant) || "" });
-  } catch (e) {
+  } catch {
     return null;
   }
   if (!inner) return null;
@@ -1104,10 +1122,10 @@ export function texToOmml(tex: string | null | undefined, display?: boolean): st
       displayMode: !!display,
       throwOnError: false,
     });
-  } catch (e) {
+  } catch {
     return null;
   }
-  const m = /<math[\s\S]*?<\/math>/i.exec(html!);
+  const m = html ? /<math[\s\S]*?<\/math>/i.exec(html) : null;
   return m ? mmlToOmml(m[0]) : null;
 }
 
