@@ -5,7 +5,11 @@ import { describe, expect, it } from "vitest";
 import { parseGrid, SLASH_COMMANDS, slashAt, slashOptions, tableMarkdown } from "./slash";
 
 const at = (doc: string, pos = doc.length) => slashAt(EditorState.create({ doc }), pos);
-const cmd = (name: string) => SLASH_COMMANDS.find((c) => c.name === name)!;
+const cmd = (name: string) => {
+  const found = SLASH_COMMANDS.find((c) => c.name === name);
+  if (!found) throw new Error(`Unknown slash command: ${name}`);
+  return found;
+};
 
 describe("slashAt", () => {
   it("finds a slash that opens a line", () => {

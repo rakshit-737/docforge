@@ -1,7 +1,6 @@
 /* pagedjs 0.4.x ships no types — the members the studio drives, typed minimally. */
 declare module "pagedjs" {
   export class Handler {
-    // biome-ignore lint/suspicious/noExplicitAny: chunker/polisher/caller are pagedjs internals
     constructor(chunker?: any, polisher?: any, caller?: any);
   }
   export class Previewer {

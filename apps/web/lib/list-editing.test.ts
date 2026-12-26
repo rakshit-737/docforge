@@ -70,10 +70,15 @@ describe("readMarker", () => {
 
 describe("nextMarker", () => {
   it("repeats a bullet and counts an ordered item on", () => {
-    expect(nextMarker(readMarker("- a")!)).toBe("- ");
-    expect(nextMarker(readMarker("3. a")!)).toBe("4. ");
-    expect(nextMarker(readMarker("9) a")!)).toBe("10) ");
-    expect(nextMarker(readMarker("- [x] a")!)).toBe("- [ ] ");
+    const mustRead = (line: string) => {
+      const m = readMarker(line);
+      if (!m) throw new Error(`Expected marker for: ${line}`);
+      return m;
+    };
+    expect(nextMarker(mustRead("- a"))).toBe("- ");
+    expect(nextMarker(mustRead("3. a"))).toBe("4. ");
+    expect(nextMarker(mustRead("9) a"))).toBe("10) ");
+    expect(nextMarker(mustRead("- [x] a"))).toBe("- [ ] ");
   });
 });
 
