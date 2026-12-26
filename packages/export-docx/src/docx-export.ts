@@ -75,9 +75,9 @@ interface RunFmt {
 /** Paragraph decoration inherited by everything walk() builds inside a container. */
 interface Ctx {
   indent?: { left: number };
-  border?: any;
+  border?: Record<string, unknown>;
   fmt?: RunFmt;
-  align?: any;
+  align?: unknown;
 }
 
 type HlFmt = { color?: string; bold?: boolean; italics?: boolean };
@@ -135,9 +135,10 @@ function fontPayload(usedNames: Set<string> | null | undefined) {
     const cuts: Record<string, string> = {};
     for (const cut of Object.keys(fam.cuts)) {
       const key = `${fam.stem}-${Engine.CUT_FILE[cut]}`;
-      if (!data[key]) continue;
+      const b64 = data[key];
+      if (!b64) continue;
       cuts[cut] = key;
-      parts.push({ name: key, data: b64Bytes(data[key]!), characterSet: "00" });
+      parts.push({ name: key, data: b64Bytes(b64), characterSet: "00" });
     }
     if (cuts.regular) families.push({ name: fam.name, family: fam.family, pitch: fam.pitch, cuts });
   }
@@ -162,7 +163,6 @@ export async function build(
   const D = window.docx;
   const {
     Document,
-    Packer,
     Paragraph,
     TextRun,
     HeadingLevel,
@@ -209,26 +209,26 @@ export async function build(
   const centeredCover = settings.theme === "academic";
 
   let olInstance = 0;
-  let blocks: any[] = [];
+  let blocks: unknown[] = [];
   let frontEnd = -1; // index in `blocks` where the front matter ends (set by toc())
   /* Real Word footnotes: the reference run sits where the call was, Word places and
      numbers the note itself — so it lands at the foot of the right page without us
      measuring anything, exactly as Paged.js does on the PDF side. */
-  const footnotes: Record<number, { children: any[] }> = {};
+  const footnotes: Record<number, { children: unknown[] }> = {};
   let fnSeq = 0;
-  const targets: any[][] = [];
+  const targets: unknown[][] = [];
 
   /* Run `fn` against a fresh block target and return what it produced. Nested containers
      (callouts, blockquotes, list items) reuse walk() through this instead of each
      re-implementing a flattened subset of it and losing tables, code and nesting. */
-  function collect(fn: () => void): any[] {
+  function collect(fn: () => void): unknown[] {
     targets.push(blocks);
     blocks = [];
     try {
       fn();
       return blocks;
     } finally {
-      blocks = targets.pop()!;
+      blocks = targets.pop() ?? [];
     }
   }
 
@@ -243,14 +243,14 @@ export async function build(
       ctx = prev;
     }
   }
-  const mkPara = (opts: any) =>
+  const mkPara = (opts: Record<string, unknown>) =>
     new Paragraph({
       ...(ctx.indent ? { indent: ctx.indent } : {}),
       ...(ctx.border ? { border: ctx.border } : {}),
       ...opts,
     });
   /* A table cell must not end on a table in OOXML — Word repairs the file if it does. */
-  const cellSafe = (arr: any[]) => {
+  const cellSafe = (arr: unknown[]) => {
     const out = arr.length ? arr.slice() : [new Paragraph({ children: [] })];
     if (out[out.length - 1] instanceof Table)
       out.push(new Paragraph({ spacing: { after: 0 }, children: [] }));
@@ -258,11 +258,11 @@ export async function build(
   };
 
   /* ---------------- inline runs ---------------- */
-  function runs(node: any, fmt: RunFmt = {}): any[] {
-    const out: any[] = [];
-    node.childNodes.forEach((ch: any) => {
+  function runs(node: Node, fmt: RunFmt = {}): unknown[] {
+    const out: unknown[] = [];
+    node.childNodes.forEach((ch: Node) => {
       if (ch.nodeType === 3) {
-        const txt = ch.textContent.replace(/[^\S\u00A0\u202F\u2009\u2011]+/g, " ");
+        const txt = (ch.textContent ?? "").replace(/[^\S\u00A0\u202F\u2009\u2011]+/g, " ");
         if (txt)
           out.push(
             new TextRun({
@@ -285,30 +285,31 @@ export async function build(
         return;
       }
       if (ch.nodeType !== 1) return;
-      const tag = ch.tagName.toLowerCase();
+      const el = ch as HTMLElement;
+      const tag = el.tagName.toLowerCase();
       if (tag === "br") {
         out.push(new TextRun({ text: "", break: 1 }));
         return;
       }
-      if (tag === "span" && ch.classList.contains("math-inline")) {
-        const tex = ch.dataset.tex || "";
+      if (tag === "span" && el.classList.contains("math-inline")) {
+        const tex = el.dataset.tex || "";
         const omml = typeof MathmlOmml !== "undefined" ? MathmlOmml.texToOmml(tex, false) : null;
         if (omml) {
           try {
             out.push(D.ImportedXmlComponent.fromXmlString(omml).root[0]);
             return;
-          } catch (e) {}
+          } catch {}
         }
         out.push(new TextRun({ text: tex, font: MONO, size: HP(9.5) }));
         return;
       }
-      if (tag === "span" && ch.classList.contains("footnote")) {
+      if (tag === "span" && el.classList.contains("footnote")) {
         const id = ++fnSeq;
         footnotes[id] = {
           children: [
             new Paragraph({
               spacing: { after: 0, line: 240, lineRule: "auto" },
-              children: runs(ch, { ...fmt, size: HP(8.5), color: "3D434D" }),
+              children: runs(el, { ...fmt, size: HP(8.5), color: "3D434D" }),
             }),
           ],
         };
@@ -324,16 +325,16 @@ export async function build(
       else if (tag === "sub") nf.sub = true;
       else if (tag === "sup") nf.sup = true;
       else if (tag === "mark")
-        nf.highlight = Engine.HL_COLORS[ch.dataset.hl as keyof typeof Engine.HL_COLORS]
-          ? ch.dataset.hl
+        nf.highlight = Engine.HL_COLORS[el.dataset.hl as keyof typeof Engine.HL_COLORS]
+          ? el.dataset.hl
           : "yellow";
       else if (tag === "code") nf.code = true;
-      else if (tag === "span" && ch.classList.contains("hnum")) {
+      else if (tag === "span" && el.classList.contains("hnum")) {
         nf.color = hex(t.a600);
         nf.bold = true;
-      } else if (tag === "span" && ch.classList.contains("dfspan")) {
+      } else if (tag === "span" && el.classList.contains("dfspan")) {
         // The attribute span — the ribbon's colour / size / face / caps knobs.
-        const d = ch.dataset;
+        const d = el.dataset;
         if (d.color) nf.color = d.color.toUpperCase();
         if (d.bg) nf.bg = d.bg.toUpperCase();
         if (d.size) nf.size = HP(parseFloat(d.size));
@@ -342,27 +343,25 @@ export async function build(
         if (d.sc) nf.sc = true;
         if (d.caps) nf.caps = true;
       }
-      if (tag === "a" && ch.getAttribute("href") && /^https?:/i.test(ch.getAttribute("href"))) {
+      const href = el.getAttribute("href");
+      if (tag === "a" && href && /^https?:/i.test(href)) {
         out.push(
           new ExternalHyperlink({
-            link: ch.getAttribute("href"),
-            children: runs(ch, { ...nf, color: hex(t.a700) }),
+            link: href,
+            children: runs(el, { ...nf, color: hex(t.a700) }),
           }),
         );
         return;
       }
-      out.push(...runs(ch, nf));
+      out.push(...runs(el, nf));
     });
     return out;
   }
 
-  const para = (el: any, opts: any = {}) =>
-    new Paragraph({ children: runs(el, opts.fmt || {}), ...opts });
-
   /* ---------------- block handlers ---------------- */
-  function heading(el: any, first: boolean) {
-    const lvl = +el.tagName[1];
-    const map: Record<number, any> = {
+  function heading(el: HTMLElement, first: boolean) {
+    const lvl = Number(el.tagName[1] ?? 1);
+    const map: Record<number, unknown> = {
       1: HeadingLevel.HEADING_1,
       2: HeadingLevel.HEADING_2,
       3: HeadingLevel.HEADING_3,
@@ -389,15 +388,15 @@ export async function build(
 
   const BLOCKY = /^(pre|table|blockquote|figure|h[1-6])$/i;
 
-  function list(el: any, depth: number) {
+  function list(el: Element, depth: number) {
     const ordered = el.tagName.toLowerCase() === "ol";
     if (ordered && depth === 0) olInstance++;
     const lvl = Math.min(depth, 2);
     [...el.children].forEach((li) => {
       if (li.tagName.toLowerCase() !== "li") return;
-      const subs: any[] = [],
-        extra: any[] = [];
-      const clone = li.cloneNode(true);
+      const subs: Element[] = [],
+        extra: Element[] = [];
+      const clone = li.cloneNode(true) as Element;
       [...clone.children].forEach((c) => {
         if (/^(ul|ol)$/i.test(c.tagName)) {
           subs.push(c);
@@ -424,30 +423,31 @@ export async function build(
     });
   }
 
-  const CELL_ALIGN: Record<string, any> = {
+  const CELL_ALIGN: Record<string, unknown> = {
     left: AlignmentType.LEFT,
     center: AlignmentType.CENTER,
     right: AlignmentType.RIGHT,
   };
 
-  function mdTable(el: any) {
+  function mdTable(el: HTMLElement) {
     // A table caption sits above its table and must not be separated from it.
     const capEl = el.querySelector(":scope > caption");
     if (capEl) {
       const lbl = capEl.querySelector(".tbl-label");
+      const lblText = lbl?.textContent ?? "";
       blocks.push(
         new Paragraph({
           keepNext: true,
           spacing: { before: 120, after: 60 },
           children: [
             new TextRun({
-              text: lbl ? lbl.textContent : "",
+              text: lblText,
               bold: true,
               size: HP(9),
               color: hex(t.a800),
             }),
             new TextRun({
-              text: capEl.textContent.slice(lbl ? lbl.textContent.length : 0),
+              text: (capEl.textContent ?? "").slice(lblText.length),
               size: HP(9),
               color: "5B6270",
             }),
@@ -455,7 +455,7 @@ export async function build(
         }),
       );
     }
-    const rows: any[] = [];
+    const rows: unknown[] = [];
     const trs = [...el.querySelectorAll("tr")];
     // Column widths measured from the rendered preview (main.js writes them back as
     // data-cols), so Word keeps the proportions the author actually saw.
@@ -479,7 +479,7 @@ export async function build(
             children: [
               new Paragraph({
                 children: runs(td, isHead ? { bold: true, color: hex(t.a900) } : {}),
-                alignment: CELL_ALIGN[td.getAttribute("align")],
+                alignment: CELL_ALIGN[td.getAttribute("align") ?? ""],
                 spacing: { after: 0 },
               }),
             ],
@@ -508,7 +508,7 @@ export async function build(
   }
 
   function boxTable(
-    children: any[],
+    children: unknown[],
     {
       fill,
       border,
@@ -547,8 +547,8 @@ export async function build(
   /* `:::banner` — the title plate, mirroring doc.css: a one-cell table shaded deep
      slate, first line large and white, the rest small in the light accent tint.
      Spans inside still override colour and size, exactly as they do on the page. */
-  function banner(el: any) {
-    const kids = [...el.children].filter((c) => c.textContent.trim());
+  function banner(el: Element) {
+    const kids = [...el.children].filter((c) => (c.textContent ?? "").trim());
     const inner = kids.map(
       (c, i) =>
         new Paragraph({
@@ -568,7 +568,7 @@ export async function build(
     });
   }
 
-  function callout(el: any) {
+  function callout(el: Element) {
     const type =
       ["note", "tip", "warning", "important"].find((c) => el.classList.contains(c)) || "note";
     const colors: Record<string, string> = {
@@ -603,8 +603,7 @@ export async function build(
     ];
     // Walk the body through the normal machinery: a table stays a table, a code block
     // stays a code block, and a nested list keeps its nesting instead of being inlined.
-    if (bodyEl)
-      inner.push(...collect(() => [...bodyEl.children].forEach((c: any) => walk(c, false))));
+    if (bodyEl) inner.push(...collect(() => [...bodyEl.children].forEach((c) => walk(c, false))));
     const bs = (side: string) => ({
       style: BorderStyle.SINGLE,
       size: side === "left" ? 20 : 2,
@@ -630,29 +629,30 @@ export async function build(
     blocks.push(new Paragraph({ spacing: { after: 40 }, children: [] }));
   }
 
-  function codeBlock(el: any) {
+  function codeBlock(el: Element) {
     const code = el.querySelector("code") || el;
     // Flatten the highlight markup to [text, fmt] tokens, then split into lines.
     const tokens: [string, HlFmt][] = [];
-    (function harvest(node: any, fmt: HlFmt) {
-      node.childNodes.forEach((ch: any) => {
+    (function harvest(node: Node, fmt: HlFmt) {
+      node.childNodes.forEach((ch: Node) => {
         if (ch.nodeType === 3) {
           if (ch.textContent) tokens.push([ch.textContent, fmt]);
           return;
         }
         if (ch.nodeType !== 1) return;
-        harvest(ch, { ...fmt, ...(hlFmt(ch.className || "") || {}) });
+        harvest(ch, { ...fmt, ...(hlFmt((ch as Element).className || "") || {}) });
       });
     })(code, {});
-    if (tokens.length && tokens[tokens.length - 1]![0].endsWith("\n")) {
-      tokens[tokens.length - 1]![0] = tokens[tokens.length - 1]![0].replace(/\n$/, "");
+    const lastToken = tokens[tokens.length - 1];
+    if (lastToken && lastToken[0].endsWith("\n")) {
+      lastToken[0] = lastToken[0].replace(/\n$/, "");
     }
     const lines: [string, HlFmt][][] = [[]];
     tokens.forEach(([text, fmt]) => {
       const parts = text.split("\n");
       parts.forEach((part, i) => {
         if (i) lines.push([]);
-        if (part) lines[lines.length - 1]!.push([part, fmt]);
+        if (part) lines[lines.length - 1]?.push([part, fmt]);
       });
     });
     const paras = lines.map(
@@ -677,18 +677,18 @@ export async function build(
     boxTable(paras, { fill: "F6F8FA", border: "E2E5EA" });
   }
 
-  function figureBlock(el: any) {
+  function figureBlock(el: HTMLElement) {
     const cap = el.dataset.caption || "";
     const fign = el.dataset.fig;
     const img = el.querySelector("img");
     if (img && img.src.startsWith("data:")) {
       try {
         const { arr, type } = dataUrlBytes(img.src);
-        const natW = +img.getAttribute("width") || 900;
-        const natH = +img.getAttribute("height") || 600;
+        const natW = Number(img.getAttribute("width")) || 900;
+        const natH = Number(img.getAttribute("height")) || 600;
         // engine.js works out the printed width as a percentage of the text column and
         // records it on the figure, so the PDF and Word print the figure the same size.
-        const pct = +el.dataset.w;
+        const pct = Number(el.dataset.w);
         const w = pct > 0 ? (availPx * pct) / 100 : Math.min(natW, availPx);
         blocks.push(
           new Paragraph({
@@ -712,7 +712,7 @@ export async function build(
             ],
           }),
         );
-      } catch (e) {
+      } catch {
         /* skip broken image */
       }
     } else if (el.classList.contains("shot")) {
@@ -745,7 +745,12 @@ export async function build(
           alignment: AlignmentType.CENTER,
           spacing: { before: 40, after: 140 },
           children: [
-            new TextRun({ text: `Figure ${fign}`, bold: true, size: HP(9), color: hex(t.a800) }),
+            new TextRun({
+              text: `Figure\u00A0${fign}`,
+              bold: true,
+              size: HP(9),
+              color: hex(t.a800),
+            }),
             ...(cap ? [new TextRun({ text: " — " + cap, size: HP(9), color: "5B6270" })] : []),
           ],
         }),
@@ -754,7 +759,7 @@ export async function build(
 
   /* List of figures / list of tables. Rendered as real entries rather than a Word
      field, because Word's TOC field only knows about heading styles. */
-  function captionList(el: any) {
+  function captionList(el: Element) {
     const title = el.querySelector(".toc-title");
     if (title)
       blocks.push(
@@ -767,16 +772,17 @@ export async function build(
           ],
         }),
       );
-    el.querySelectorAll("nav.lst > a").forEach((a: any) => {
+    el.querySelectorAll("nav.lst > a").forEach((a) => {
       const label = a.querySelector(".hnum");
       const text = a.querySelector(".t");
-      const rest = text ? text.textContent.slice(label ? label.textContent.length : 0) : "";
+      const labelText = label?.textContent ?? "";
+      const rest = text ? (text.textContent ?? "").slice(labelText.length) : "";
       blocks.push(
         new Paragraph({
           spacing: { after: 60 },
           indent: { left: 340, hanging: 340 },
           children: [
-            new TextRun({ text: label ? label.textContent : "", bold: true, color: hex(t.a800) }),
+            new TextRun({ text: labelText, bold: true, color: hex(t.a800) }),
             new TextRun({ text: rest }),
           ],
         }),
@@ -800,13 +806,14 @@ export async function build(
   }
 
   /* ---------------- walk content ---------------- */
-  function walk(el: any, first: boolean): any {
+  function walk(el: Element, first: boolean): unknown {
+    const htmlEl = el as HTMLElement;
     const tag = el.tagName ? el.tagName.toLowerCase() : "";
     if (el.classList) {
       if (el.classList.contains("page-break"))
         return blocks.push(new Paragraph({ children: [new PageBreak()] }));
       if (el.classList.contains("math-display")) {
-        const tex = el.dataset.tex || "";
+        const tex = htmlEl.dataset.tex || "";
         const omml = typeof MathmlOmml !== "undefined" ? MathmlOmml.texToOmml(tex, true) : null;
         if (omml) {
           try {
@@ -818,7 +825,7 @@ export async function build(
                 ],
               }),
             );
-          } catch (e) {}
+          } catch {}
         }
         return blocks.push(
           new Paragraph({
@@ -828,7 +835,7 @@ export async function build(
         );
       }
       if (el.classList.contains("refs")) {
-        [...el.children].forEach((c: any) => {
+        [...el.children].forEach((c) => {
           if (c.classList.contains("refs-title")) {
             blocks.push(
               new Paragraph({
@@ -864,7 +871,7 @@ export async function build(
       if (el.classList.contains("callout")) return callout(el);
       if (el.classList.contains("banner")) return banner(el);
       // :::center / :::right / :::left / :::justify — alignment rides the context down.
-      const alClass = [...el.classList].find((c: any) => c.startsWith("align-"));
+      const alClass = [...el.classList].find((c) => c.startsWith("align-"));
       if (alClass) {
         const al = (
           {
@@ -872,15 +879,15 @@ export async function build(
             "align-right": AlignmentType.RIGHT,
             "align-left": AlignmentType.LEFT,
             "align-justify": AlignmentType.JUSTIFIED,
-          } as Record<string, any>
+          } as Record<string, unknown>
         )[alClass];
         if (al)
-          return withCtx({ align: al }, () => [...el.children].forEach((c: any) => walk(c, false)));
+          return withCtx({ align: al }, () => [...el.children].forEach((c) => walk(c, false)));
       }
     }
-    if (/^h[1-6]$/.test(tag)) return heading(el, first);
+    if (/^h[1-6]$/.test(tag)) return heading(htmlEl, first);
     if (tag === "p") {
-      if (!el.textContent.trim() && !el.querySelector("img")) return;
+      if (!(el.textContent ?? "").trim() && !el.querySelector("img")) return;
       return blocks.push(
         mkPara({
           children: runs(el, ctx.fmt),
@@ -889,7 +896,7 @@ export async function build(
       );
     }
     if (tag === "ul" || tag === "ol") return list(el, 0);
-    if (tag === "table") return mdTable(el);
+    if (tag === "table") return mdTable(htmlEl);
     if (tag === "pre") return codeBlock(el);
     if (tag === "blockquote") {
       return withCtx(
@@ -899,14 +906,14 @@ export async function build(
           fmt: { italics: true, color: "3D434D" },
         },
         () =>
-          [...el.childNodes].forEach((c: any) => {
-            if (c.nodeType === 1) walk(c, false);
-            else if (c.nodeType === 3 && c.textContent.trim()) {
+          [...el.childNodes].forEach((c) => {
+            if (c.nodeType === 1) walk(c as Element, false);
+            else if (c.nodeType === 3 && (c.textContent ?? "").trim()) {
               blocks.push(
                 mkPara({
                   children: [
                     new TextRun({
-                      text: c.textContent.replace(/\s+/g, " "),
+                      text: (c.textContent ?? "").replace(/\s+/g, " "),
                       italics: true,
                       color: "3D434D",
                     }),
@@ -917,7 +924,7 @@ export async function build(
           }),
       );
     }
-    if (tag === "figure") return figureBlock(el);
+    if (tag === "figure") return figureBlock(htmlEl);
     if (tag === "hr")
       return blocks.push(
         new Paragraph({
@@ -926,8 +933,7 @@ export async function build(
           children: [],
         }),
       );
-    if (el.children && el.children.length)
-      return [...el.children].forEach((c: any) => walk(c, false));
+    if (el.children && el.children.length) return [...el.children].forEach((c) => walk(c, false));
     // Anything else that carries text still reaches the page rather than vanishing.
     if (el.textContent && el.textContent.trim())
       blocks.push(mkPara({ children: runs(el, ctx.fmt) }));
@@ -957,7 +963,7 @@ export async function build(
     new Paragraph({ spacing: { before: 0, after: 0, line: 20, lineRule: "exact" }, children: [] });
   const bandCell = (fill: string) =>
     new TableCell({ shading: { fill }, margins: ZERO_M, children: [tiny()] });
-  const bleedTable = (rows: any[]) =>
+  const bleedTable = (rows: unknown[]) =>
     new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
       layout: TableLayoutType.FIXED,
@@ -967,17 +973,17 @@ export async function build(
       rows,
     });
 
-  const coverBlocks: any[] = [];
+  const coverBlocks: unknown[] = [];
   if (settings.cover) {
     const centred = centeredCover;
     const al = centred ? AlignmentType.CENTER : AlignmentType.LEFT;
     const spine = settings.theme === "executive";
     const padL = mm2t(spine ? 10 : 24),
       padR = mm2t(24);
-    const cp = (o: any) =>
+    const cp = (o: Record<string, unknown>) =>
       new Paragraph({ indent: { left: padL, right: padR }, alignment: al, ...o });
 
-    const metaLines: any[] = [];
+    const metaLines: unknown[] = [];
     if (settings.author)
       metaLines.push(
         new TextRun({ text: settings.author, bold: true, size: HP(11.5), color: "171C23" }),
@@ -1088,7 +1094,7 @@ export async function build(
         ]),
       );
     } else {
-      const rows: any[] = [];
+      const rows: unknown[] = [];
       if (!centred)
         rows.push(
           new TableRow({
@@ -1259,7 +1265,8 @@ export async function build(
           : []),
       ];
 
-  const pgRun = (kids2: any[]) => new TextRun({ size: HP(8.2), color: "71798A", children: kids2 });
+  const pgRun = (kids2: unknown[]) =>
+    new TextRun({ size: HP(8.2), color: "71798A", children: kids2 });
   /* The foot's side slots (§8.2). One paragraph carries all three positions:
      left text, the centred folio, right text — tab stops rather than three
      paragraphs, so the foot stays one line deep as it does in the PDF. */
@@ -1338,9 +1345,9 @@ export async function build(
   // match any EMBEDDED entry, so fontPayload skips them — Word resolves them by name.
   const usedFonts = new Set([f.head, f.body]);
   if (contentEl.querySelector("pre, code, kbd, samp")) usedFonts.add(MONO);
-  contentEl
-    .querySelectorAll<HTMLElement>("span.dfspan[data-font]")
-    .forEach((s) => usedFonts.add(s.dataset.font!));
+  contentEl.querySelectorAll<HTMLElement>("span.dfspan[data-font]").forEach((s) => {
+    if (s.dataset.font) usedFonts.add(s.dataset.font);
+  });
   const fp = fontPayload(usedFonts);
 
   /* Word's Home-ribbon document knobs, mirrored from Engine.dynamicCss. */
@@ -1467,7 +1474,7 @@ export async function build(
           dotted: { style: BorderStyle.DOTTED, size: BW },
           thickthin: { style: BorderStyle.THICK_THIN_SMALL_GAP, size: BW * 2 },
           thinthick: { style: BorderStyle.THIN_THICK_SMALL_GAP, size: BW * 2 },
-        } as Record<string, { style: any; size: number; color?: string } | undefined>
+        } as Record<string, { style: unknown; size: number; color?: string } | undefined>
       )[settings.borderStyle as string];
       if (PB) PB.color = BC;
       const pageBorders = PB

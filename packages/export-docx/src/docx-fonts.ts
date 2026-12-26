@@ -50,7 +50,10 @@ const CRC = (() => {
 })();
 function crc32(buf: Uint8Array): number {
   let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]!) & 0xff]! ^ (c >>> 8);
+  for (let i = 0; i < buf.length; i++) {
+    const byte = buf[i] ?? 0;
+    c = (CRC[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
+  }
   return (c ^ 0xffffffff) >>> 0;
 }
 
@@ -199,20 +202,25 @@ function regroup(xml: string, families: EmbedFamily[]): string {
   // Harvest the (cut name -> rId, fontKey) pairs the library generated.
   const parts: Record<string, { id: string; key: string; sig: string }> = {};
   const re = /<w:font w:name="([^"]+)">([\s\S]*?)<\/w:font>/g;
-  let m;
+  let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) {
-    const embed = /<w:embedRegular r:id="([^"]+)" w:fontKey="([^"]+)"\/>/.exec(m[2]!);
-    const sig = /<w:sig [^/]*\/>/.exec(m[2]!);
-    if (embed) parts[m[1]!] = { id: embed[1]!, key: embed[2]!, sig: sig ? sig[0] : "" };
+    const fontName = m[1];
+    const bodyXml = m[2];
+    if (!fontName || bodyXml === undefined) continue;
+    const embed = /<w:embedRegular r:id="([^"]+)" w:fontKey="([^"]+)"\/>/.exec(bodyXml);
+    const sig = /<w:sig [^/]*\/>/.exec(bodyXml);
+    if (embed?.[1] && embed[2]) {
+      parts[fontName] = { id: embed[1], key: embed[2], sig: sig ? sig[0] : "" };
+    }
   }
 
   const body = families
     .map((fam) => {
       const embeds = Object.keys(ROLE_TAG)
-        .filter((role) => fam.cuts[role] && parts[fam.cuts[role]!])
         .map((role) => {
-          const p = parts[fam.cuts[role]!]!;
-          return `<${ROLE_TAG[role]} r:id="${p.id}" w:fontKey="${p.key}"/>`;
+          const cutName = fam.cuts[role];
+          const p = cutName ? parts[cutName] : undefined;
+          return p ? `<${ROLE_TAG[role]} r:id="${p.id}" w:fontKey="${p.key}"/>` : "";
         })
         .join("");
       if (!embeds) return "";
