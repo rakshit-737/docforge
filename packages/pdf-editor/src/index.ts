@@ -122,8 +122,45 @@ type Drag =
   | { kind: "resize"; i: number; ed: Edit; sx: number; sy: number; ow: number; oh: number }
   | { kind: "draw"; i: number; ed: Edit; sx: number; sy: number };
 
-type ResFont = { key: any; type0: boolean };
+type ResFont = { key: unknown; type0: boolean };
 type NativeLayout = { rsrc: ResFont; lines: string[]; hexes: (string | null)[]; needW: number };
+
+interface PdfEditorEls {
+  root: HTMLElement | null;
+  name: HTMLElement | null;
+  pages: HTMLElement | null;
+  tools: HTMLElement[];
+  font: HTMLSelectElement | null;
+  size: HTMLInputElement | null;
+  color: HTMLInputElement | null;
+  zoomOut: HTMLElement | null;
+  zoomPct: HTMLElement | null;
+  zoomIn: HTMLElement | null;
+  scroll: HTMLElement | null;
+  deck: HTMLElement | null;
+  imgInput: HTMLInputElement | null;
+}
+
+interface PdfDocLike {
+  embedFont(font: unknown): Promise<{ widthOfTextAtSize(s: string, size: number): number }>;
+  embedPng(dataUrl: string): Promise<unknown>;
+  embedJpg(dataUrl: string): Promise<unknown>;
+  getPages(): PdfPageLike[];
+  save(): Promise<ArrayBuffer>;
+  context: { lookup(ref: unknown): PdfDictLike | undefined };
+}
+interface PdfDictLike {
+  get?(name: unknown): { asString(): string } | PdfDictLike | undefined;
+  entries(): Iterable<[unknown, unknown]>;
+}
+interface PdfPageLike {
+  getSize(): { width: number; height: number };
+  drawRectangle(opts: Record<string, unknown>): void;
+  drawImage(img: unknown, opts: Record<string, unknown>): void;
+  drawText(text: string, opts: Record<string, unknown>): void;
+  pushOperators(...ops: unknown[]): void;
+  node: { Resources(): PdfDictLike | undefined };
+}
 
 export interface PdfEditorHooks {
   toast(msg: string, kind?: string): void;
@@ -178,9 +215,7 @@ const CSS_FONT: Record<string, [family: string, weight: string, style: string]> 
 
 /* ---------- state ---------- */
 
-/** DOM handles bound once (bindOnce). Values stay `any`: the shell's DOM
-    plumbing is driven by load-bearing ids, not by this package's types. */
-let els: any = null,
+let els: PdfEditorEls | null = null,
   bound = false;
 let bytes: ArrayBuffer | null = null,
   task: PdfJsLoadingTask | null = null,
@@ -210,22 +245,23 @@ let mctx: CanvasRenderingContext2D | null = null; // shared canvas context for n
    resource. Both only cover glyphs the subset actually contains. */
 
 function revMapFor(i: number, loadedName: string): Map<string, number> | null {
-  if (revCache.has(loadedName)) return revCache.get(loadedName)!;
+  const cached = revCache.get(loadedName);
+  if (cached !== undefined) return cached;
   let m: Map<string, number> | null = null;
   try {
-    const f = pages[i]!.pg.commonObjs.get(loadedName);
+    const f = pages[i]?.pg.commonObjs.get(loadedName);
     const src = f && f.toUnicode && f.toUnicode._map;
     if (src) {
-      m = new Map();
+      const built = new Map<string, number>();
       const add = (code: number, u: unknown) => {
-        if (typeof u === "string" && u.length === 1 && !m!.has(u)) m!.set(u, code);
+        if (typeof u === "string" && u.length === 1 && !built.has(u)) built.set(u, code);
       };
       if (Array.isArray(src)) {
         for (let c = 0; c < src.length; c++) if (src[c] !== undefined) add(c, src[c]);
       } else if (typeof src.forEach === "function") {
         src.forEach((u: unknown, c: number) => add(c, u));
       }
-      if (!m.size) m = null;
+      m = built.size ? built : null;
     }
   } catch {
     /* font not resolved — fall back to a standard face */
@@ -244,8 +280,9 @@ const fontFaceUsable = (loadedName: string): boolean => {
 
 function measureNative(loadedName: string, size: number, s: string): number {
   if (!mctx) mctx = document.createElement("canvas").getContext("2d");
-  mctx!.font = `${size}px "${loadedName}"`;
-  return mctx!.measureText(s).width;
+  if (!mctx) return 0;
+  mctx.font = `${size}px "${loadedName}"`;
+  return mctx.measureText(s).width;
 }
 
 /* charcodes -> hex show-string; Type0 resources take 2-byte codes */
@@ -265,8 +302,9 @@ const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(
 /* ---------- display ---------- */
 
 function sizePage(i: number): void {
-  const p = pages[i]!,
-    cw = p.w * zoom + "px",
+  const p = pages[i];
+  if (!p) return;
+  const cw = p.w * zoom + "px",
     ch = p.h * zoom + "px";
   p.el.style.width = cw;
   p.el.style.height = ch;
@@ -369,7 +407,12 @@ function place(ed: Edit): void {
     width: ed.w * zoom + "px",
   });
   if (ed.type === "text") {
-    let [fontFamily, fontWeight, fontStyle] = CSS_FONT[ed.font] || CSS_FONT.helv!;
+    const baseFont: [string, string, string] = CSS_FONT[ed.font] ?? [
+      "Arial,Helvetica,sans-serif",
+      "400",
+      "normal",
+    ];
+    let [fontFamily, fontWeight, fontStyle] = baseFont;
     if (ed.orig && ed.useOrig !== false && fontFaceUsable(ed.orig.loadedName)) {
       // the embedded font itself, live in the edit box
       fontFamily = `"${ed.orig.loadedName}", ${fontFamily}`;
@@ -472,13 +515,15 @@ function select(ed: Edit, i: number): void {
   const prev = sel;
   sel = ed;
   selPage = i;
-  if (prev && nodeOf.get(prev)) decorate(prev, nodeOf.get(prev)!);
-  if (nodeOf.get(ed)) decorate(ed, nodeOf.get(ed)!);
-  if (ed.type === "text") {
+  const prevEl = prev ? nodeOf.get(prev) : undefined;
+  if (prev && prevEl) decorate(prev, prevEl);
+  const nextEl = nodeOf.get(ed);
+  if (nextEl) decorate(ed, nextEl);
+  if (ed.type === "text" && els) {
     // controls mirror the selection they now steer
-    els.font.value = ed.orig && ed.useOrig !== false ? "orig" : ed.font;
-    els.size.value = ed.size;
-    els.color.value = ed.color;
+    if (els.font) els.font.value = ed.orig && ed.useOrig !== false ? "orig" : ed.font;
+    if (els.size) els.size.value = String(ed.size);
+    if (els.color) els.color.value = ed.color;
   }
 }
 
@@ -502,8 +547,8 @@ function pushEdit(i: number, ed: Edit): void {
 function removeEdit(i: number, ed: Edit): void {
   const list = edits.get(i);
   const at = list ? list.indexOf(ed) : -1;
-  if (at < 0) return;
-  list!.splice(at, 1);
+  if (!list || at < 0) return;
+  list.splice(at, 1);
   if (sel === ed) {
     sel = null;
     selPage = -1;
@@ -522,7 +567,8 @@ function removeEdit(i: number, ed: Edit): void {
    extracted lazily per page — by first double-click the page has painted, so
    commonObjs already knows the real font names. */
 async function ensureLines(i: number): Promise<LineRec[]> {
-  const p = pages[i]!;
+  const p = pages[i];
+  if (!p) return [];
   if (p.lines) return p.lines;
   const tc = await p.pg.getTextContent();
   const runs: OrigRun[] = [];
@@ -555,18 +601,32 @@ async function ensureLines(i: number): Promise<LineRec[]> {
     // condition is always false — every run starts its own cluster and
     // same-baseline runs never merge. Fixing it would change editLineAt's hit
     // targets and rewrite extents, i.e. observable behavior.
-    if (cur && Math.abs(r.f - cur.f) <= 0.35 * Math.max(r.size, cur.size!)) cur.runs.push(r);
+    if (cur && Math.abs(r.f - cur.f) <= 0.35 * Math.max(r.size, cur.size ?? Number.NaN))
+      cur.runs.push(r);
     else clusters.push((cur = { f: r.f, runs: [r] }));
   }
   p.lines = clusters.map((L) => {
     L.runs.sort((a, b) => a.x - b.x);
-    const x0 = L.runs[0]!.x;
+    const firstRun = L.runs[0];
+    if (!firstRun) {
+      return {
+        x: 0,
+        yTop: p.h - L.f,
+        w: 0,
+        size: 1,
+        text: "",
+        font: "helv",
+        orig: { loadedName: "", face: "" },
+      };
+    }
+    const x0 = firstRun.x;
     const x1 = Math.max(...L.runs.map((r) => r.x + r.w));
     const size = Math.max(...L.runs.map((r) => r.size));
     let text = "";
     for (let k = 0; k < L.runs.length; k++) {
-      const r = L.runs[k]!,
+      const r = L.runs[k],
         prev = L.runs[k - 1];
+      if (!r) continue;
       if (
         prev &&
         !text.endsWith(" ") &&
@@ -600,7 +660,7 @@ async function ensureLines(i: number): Promise<LineRec[]> {
     for (const r of L.runs) {
       byFont.set(r.loadedName, (byFont.get(r.loadedName) || 0) + r.str.length);
     }
-    let domName = L.runs[0]!.loadedName,
+    let domName = firstRun.loadedName,
       domN = -1;
     for (const [k, n] of byFont)
       if (n > domN) {
@@ -656,9 +716,11 @@ async function editLineAt(i: number, px: number, py: number): Promise<TextEdit |
   const el = nodeOf.get(ed);
   if (el) {
     el.focus();
-    const s = window.getSelection()!;
-    s.selectAllChildren(el);
-    s.collapseToEnd();
+    const s = window.getSelection();
+    if (s) {
+      s.selectAllChildren(el);
+      s.collapseToEnd();
+    }
   }
   return ed;
 }
@@ -666,8 +728,9 @@ async function editLineAt(i: number, px: number, py: number): Promise<TextEdit |
 function onDblClick(e: MouseEvent): void {
   const pageEl = (e.target as Element).closest<HTMLElement>(".pe-page");
   if (!pageEl || (e.target as Element).closest(".pe-edit")) return;
-  const i = +pageEl.dataset.n!,
-    p = pages[i]!;
+  const i = Number(pageEl.dataset.n),
+    p = pages[i];
+  if (!p) return;
   const r = p.layer.getBoundingClientRect();
   editLineAt(i, (e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom);
 }
@@ -682,11 +745,12 @@ const dropFocus = (): void => {
 };
 
 function onDown(e: PointerEvent): void {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || !els?.deck) return;
   const pageEl = (e.target as Element).closest<HTMLElement>(".pe-page");
   if (!pageEl) return;
-  const i = +pageEl.dataset.n!,
-    p = pages[i]!;
+  const i = Number(pageEl.dataset.n),
+    p = pages[i];
+  if (!p) return;
   const r = p.layer.getBoundingClientRect();
   const px = (e.clientX - r.left) / zoom,
     py = (e.clientY - r.top) / zoom;
@@ -694,14 +758,16 @@ function onDown(e: PointerEvent): void {
   const editEl = (e.target as Element).closest<HTMLElement>(".pe-edit");
 
   if (handle && editEl) {
-    const ed = elToEdit.get(editEl)!;
+    const ed = elToEdit.get(editEl);
+    if (!ed) return;
     select(ed, i);
     drag = { kind: "resize", i, ed, sx: px, sy: py, ow: ed.w, oh: ed.h || 0 };
     els.deck.setPointerCapture(e.pointerId);
     e.preventDefault();
     dropFocus();
   } else if (editEl) {
-    const ed = elToEdit.get(editEl)!;
+    const ed = elToEdit.get(editEl);
+    if (!ed) return;
     select(ed, i);
     const editing =
       ed.type === "text" &&
@@ -720,9 +786,9 @@ function onDown(e: PointerEvent): void {
       y: py,
       w: Math.max(40, Math.min(180, p.w - px - 6)),
       text: "",
-      size: clamp(parseFloat(els.size.value) || 12, 6, 96),
-      color: els.color.value || "#111111",
-      font: els.font.value || "helv",
+      size: clamp(parseFloat(els.size?.value ?? "") || 12, 6, 96),
+      color: els.color?.value || "#111111",
+      font: els.font?.value || "helv",
     };
     pushEdit(i, ed);
     select(ed, i);
@@ -737,8 +803,10 @@ function onDown(e: PointerEvent): void {
     els.deck.setPointerCapture(e.pointerId);
   } else if (tool === "image") {
     pendingImg = { i, x: px, y: py };
-    els.imgInput.value = "";
-    els.imgInput.click();
+    if (els.imgInput) {
+      els.imgInput.value = "";
+      els.imgInput.click();
+    }
   } else {
     deselect();
   }
@@ -746,8 +814,9 @@ function onDown(e: PointerEvent): void {
 
 function onMove(e: PointerEvent): void {
   if (!drag) return;
-  const p = pages[drag.i]!,
+  const p = pages[drag.i],
     ed = drag.ed;
+  if (!p) return;
   const r = p.layer.getBoundingClientRect();
   const px = clamp((e.clientX - r.left) / zoom, 0, p.w);
   const py = clamp((e.clientY - r.top) / zoom, 0, p.h);
@@ -775,7 +844,7 @@ function onUp(e: PointerEvent): void {
   const d = drag;
   drag = null;
   if (!d) return;
-  if (d.kind === "draw" && (d.ed.w < 4 || d.ed.h! < 4)) {
+  if (d.kind === "draw" && (d.ed.w < 4 || (d.ed.h ?? 0) < 4)) {
     removeEdit(d.i, d.ed); // an accidental twitch is not an edit
     return;
   }
@@ -807,10 +876,11 @@ function onKey(e: KeyboardEvent): void {
 /* ---------- image tool ---------- */
 
 async function onImageFile(): Promise<void> {
-  const f = els.imgInput.files && els.imgInput.files[0];
+  const f = els?.imgInput?.files?.[0];
   const at = pendingImg;
   pendingImg = null;
-  if (!f || !at || !pages[at.i]) return;
+  const p = at ? pages[at.i] : undefined;
+  if (!f || !at || !p) return;
   if (!/^image\/(png|jpeg)$/.test(f.type)) {
     api.hooks.toast("PNG or JPEG images only", "warn");
     return;
@@ -828,7 +898,6 @@ async function onImageFile(): Promise<void> {
       img.onerror = rej;
       img.src = dataUrl;
     });
-    const p = pages[at.i]!;
     // CSS px → pt, then cap at 40% of the page width.
     let w = Math.max(12, img.naturalWidth * 0.75);
     if (w > p.w * 0.4) w = p.w * 0.4;
@@ -852,7 +921,7 @@ async function onImageFile(): Promise<void> {
 /* ---------- zoom ---------- */
 
 function applyZoom(now: boolean): void {
-  if (els.zoomPct) els.zoomPct.textContent = Math.round(zoom * 100) + "%";
+  if (els?.zoomPct) els.zoomPct.textContent = Math.round(zoom * 100) + "%";
   onZoom?.(zoom);
   for (let i = 0; i < pages.length; i++) {
     sizePage(i);
@@ -898,56 +967,63 @@ let onDoc: ((count: number, name: string) => void) | null = null;
 function bindOnce(): void {
   if (bound) return;
   bound = true;
-  els = {
+  const boundEls: PdfEditorEls = {
     root: $("pdfEditor"),
     name: $("peName"),
     pages: $("pePages"),
-    tools: [...document.querySelectorAll("#peTools .pe-tool")],
-    font: $("peFont"),
-    size: $("peSize"),
-    color: $("peColor"),
+    tools: [...document.querySelectorAll<HTMLElement>("#peTools .pe-tool")],
+    font: $("peFont") as HTMLSelectElement | null,
+    size: $("peSize") as HTMLInputElement | null,
+    color: $("peColor") as HTMLInputElement | null,
     zoomOut: $("peZoomOut"),
     zoomPct: $("peZoomPct"),
     zoomIn: $("peZoomIn"),
     scroll: $("peScroll"),
     deck: $("peDeck"),
-    imgInput: $("peImgInput"),
+    imgInput: $("peImgInput") as HTMLInputElement | null,
   };
-  for (const b of els.tools) b.addEventListener("click", () => setTool(b.dataset.tool));
+  els = boundEls;
+  for (const b of boundEls.tools) {
+    b.addEventListener("click", () => {
+      if (b.dataset.tool) setTool(b.dataset.tool);
+    });
+  }
   const restyle = (fn: (ed: TextEdit) => void): void => {
     if (!sel || sel.type !== "text") return; // unselected, the controls are just defaults
     fn(sel);
     dirty = true;
     syncLayer(selPage);
   };
-  els.font.addEventListener("change", () =>
+  boundEls.font?.addEventListener("change", () =>
     restyle((ed) => {
-      const v = els.font.value;
+      const fontEl = boundEls.font;
+      if (!fontEl) return;
+      const v = fontEl.value;
       if (v === "orig") {
         if (ed.orig) ed.useOrig = true;
-        else els.font.value = ed.font; // nothing original to return to
+        else fontEl.value = ed.font; // nothing original to return to
       } else {
         ed.useOrig = false;
         ed.font = v;
       }
     }),
   );
-  els.size.addEventListener("input", () =>
+  boundEls.size?.addEventListener("input", () =>
     restyle((ed) => {
-      ed.size = clamp(parseFloat(els.size.value) || 12, 6, 96);
+      ed.size = clamp(parseFloat(boundEls.size?.value ?? "") || 12, 6, 96);
     }),
   );
-  els.color.addEventListener("input", () =>
+  boundEls.color?.addEventListener("input", () =>
     restyle((ed) => {
-      ed.color = els.color.value;
+      if (boundEls.color) ed.color = boundEls.color.value;
     }),
   );
   /* The bar's own buttons are optional: a host chrome may mount its own zoom
      cluster and drive setZoom/fitZoom instead (ledger I4 — one instrument,
      one behaviour, in both modes). */
-  els.zoomIn?.addEventListener("click", () => setZoom(zoom + 0.1));
-  els.zoomOut?.addEventListener("click", () => setZoom(zoom - 0.1));
-  els.scroll.addEventListener(
+  boundEls.zoomIn?.addEventListener("click", () => setZoom(zoom + 0.1));
+  boundEls.zoomOut?.addEventListener("click", () => setZoom(zoom - 0.1));
+  boundEls.scroll?.addEventListener(
     "wheel",
     (e: WheelEvent) => {
       if (!e.ctrlKey) return;
@@ -956,17 +1032,18 @@ function bindOnce(): void {
     },
     { passive: false },
   );
-  els.imgInput.addEventListener("change", onImageFile);
-  els.deck.addEventListener("pointerdown", onDown);
-  els.deck.addEventListener("pointermove", onMove);
-  els.deck.addEventListener("pointerup", onUp);
-  els.deck.addEventListener("pointercancel", onUp);
-  els.deck.addEventListener("dblclick", onDblClick);
+  boundEls.imgInput?.addEventListener("change", onImageFile);
+  boundEls.deck?.addEventListener("pointerdown", onDown);
+  boundEls.deck?.addEventListener("pointermove", onMove);
+  boundEls.deck?.addEventListener("pointerup", onUp);
+  boundEls.deck?.addEventListener("pointercancel", onUp);
+  boundEls.deck?.addEventListener("dblclick", onDblClick);
   document.addEventListener("keydown", onKey);
 }
 
 function setTool(t: string): void {
   tool = t;
+  if (!els) return;
   for (const b of els.tools) b.classList.toggle("on", b.dataset.tool === t);
 }
 
@@ -996,7 +1073,7 @@ async function open(buf: ArrayBuffer, fname?: string): Promise<void> {
     doc = await task.promise;
   } catch (err) {
     task = null;
-    if ((err as any)?.name === "PasswordException") {
+    if ((err as { name?: string } | null | undefined)?.name === "PasswordException") {
       throw new Error("This PDF is password-protected — remove the password and try again.");
     }
     throw err;
@@ -1010,8 +1087,8 @@ async function open(buf: ArrayBuffer, fname?: string): Promise<void> {
   drag = null;
   pendingImg = null;
   setTool("select");
-  els.name.textContent = name;
-  els.pages.textContent = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
+  if (els?.name) els.name.textContent = name;
+  if (els?.pages) els.pages.textContent = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
 
   pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
@@ -1021,6 +1098,7 @@ async function open(buf: ArrayBuffer, fname?: string): Promise<void> {
     // el/canvas/layer are attached in the DOM-building loop just below.
     pages.push({ pg, w: vp.width, h: vp.height, renderTask: null, renderedZoom: 0 } as PageState);
   }
+  if (!els?.deck || !els.scroll) return;
   els.deck.innerHTML = "";
   visiblePages.clear();
   // Compute opening zoom BEFORE creating/observing page boxes so every page
@@ -1098,7 +1176,7 @@ async function close(): Promise<void> {
   drag = null;
   pendingImg = null;
   clearTimeout(zoomTimer);
-  if (els) els.deck.innerHTML = "";
+  if (els?.deck) els.deck.innerHTML = "";
   if (t) {
     // v6 keeps destroy() on the loading task; older builds had it on the proxy.
     try {
@@ -1117,7 +1195,7 @@ async function close(): Promise<void> {
 
 function hexRgb(hex: string, rgb: (r: number, g: number, b: number) => PdfLibRGB): PdfLibRGB {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
-  const n = m ? parseInt(m[1]!, 16) : 0;
+  const n = m?.[1] ? parseInt(m[1], 16) : 0;
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 }
 
@@ -1180,23 +1258,26 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
     setFillingRgbColor,
     rotateAndSkewTextRadiansAndTranslate,
   } = await lib();
-  let out: any;
+  if (!bytes) throw new Error("No PDF is open");
+  let out: PdfDocLike;
   try {
-    out = await PDFDocument.load(bytes!);
+    out = (await PDFDocument.load(bytes)) as PdfDocLike;
   } catch (err) {
     api.hooks.toast("Could not rebuild this PDF — it may be encrypted", "warn");
     throw err;
   }
-  const fonts = new Map<string, any>();
-  const getFont = async (k: string) => {
+  type EmbeddedFont = { widthOfTextAtSize(s: string, size: number): number };
+  const fonts = new Map<string, EmbeddedFont>();
+  const getFont = async (k: string): Promise<EmbeddedFont> => {
     let f = fonts.get(k);
     if (!f) {
-      f = await out.embedFont(StandardFonts[PDF_FONT[k]!] || StandardFonts.Helvetica);
+      const fontKey = PDF_FONT[k];
+      f = await out.embedFont((fontKey && StandardFonts[fontKey]) || StandardFonts.Helvetica);
       fonts.set(k, f);
     }
     return f;
   };
-  const images = new Map<string, any>();
+  const images = new Map<string, unknown>();
   const pageArr = out.getPages();
   for (const [i, list] of edits) {
     const page = pageArr[i];
@@ -1219,13 +1300,15 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
     const resFonts = new Map<string, ResFont>();
     try {
       const res = page.node.Resources();
-      let fd = res && res.get(PDFName.of("Font"));
+      let fd: unknown = res && res.get?.(PDFName.of("Font"));
       if (fd instanceof PDFRef) fd = out.context.lookup(fd);
       if (fd instanceof PDFDict) {
-        for (const [key, val] of fd.entries()) {
-          const d = val instanceof PDFRef ? out.context.lookup(val) : val;
-          const base = d && d.get && d.get(PDFName.of("BaseFont"));
-          const sub = d && d.get && d.get(PDFName.of("Subtype"));
+        for (const [key, val] of (fd as PdfDictLike).entries()) {
+          const d = (val instanceof PDFRef ? out.context.lookup(val) : val) as
+            | PdfDictLike
+            | undefined;
+          const base = d?.get?.(PDFName.of("BaseFont")) as { asString(): string } | undefined;
+          const sub = d?.get?.(PDFName.of("Subtype")) as { asString(): string } | undefined;
           if (base)
             resFonts.set(base.asString().slice(1), {
               key,
@@ -1243,14 +1326,14 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
     const layout = new Map<TextEdit, NativeLayout | null>();
     let fellBack = false;
     for (const ed of list.filter((x): x is TextEdit => x.type === "text")) {
-      const wantOrig = ed.orig && ed.useOrig !== false;
-      const rsrc = wantOrig ? resFonts.get(ed.orig!.face) : null;
-      const rev = rsrc ? revMapFor(i, ed.orig!.loadedName) : null;
+      const orig = ed.orig && ed.useOrig !== false ? ed.orig : null;
+      const rsrc = orig ? resFonts.get(orig.face) : null;
+      const rev = orig && rsrc ? revMapFor(i, orig.loadedName) : null;
       let native: NativeLayout | null = null;
-      if (rsrc && rev) {
-        const measurable = fontFaceUsable(ed.orig!.loadedName);
+      if (orig && rsrc && rev) {
+        const measurable = fontFaceUsable(orig.loadedName);
         const widthOf = measurable
-          ? (s: string) => measureNative(ed.orig!.loadedName, ed.size, s)
+          ? (s: string) => measureNative(orig.loadedName, ed.size, s)
           : null;
         const lines = widthOf ? wrapWidth(ed.text, widthOf, ed.w) : String(ed.text).split(/\r?\n/);
         const hexes = lines.map((ln) => (ln ? encodeWith(rev, rsrc.type0, ln) : ""));
@@ -1264,7 +1347,7 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
           native = { rsrc, lines, hexes, needW };
         }
       }
-      if (wantOrig && !native) fellBack = true;
+      if (orig && !native) fellBack = true;
       layout.set(ed, native);
     }
     if (fellBack) {
@@ -1342,7 +1425,8 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
       if (nat) {
         // The page's own font: select its resource and show raw charcodes.
         for (let li = 0; li < nat.lines.length; li++) {
-          if (!nat.hexes[li]) continue;
+          const hex = nat.hexes[li];
+          if (!hex) continue;
           page.pushOperators(
             pushGraphicsState(),
             beginText(),
@@ -1355,7 +1439,7 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
               ed.x,
               H - ed.y - ed.size * 0.83 - li * ed.size * 1.25,
             ),
-            showText(PDFHexString.of(nat.hexes[li]!)),
+            showText(PDFHexString.of(hex)),
             endText(),
             popGraphicsState(),
           );
@@ -1365,7 +1449,8 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
       const font = await getFont(ed.font);
       const lines = wrapped.get(ed) || wrapLines(ed.text, font, ed.size, ed.w);
       for (let li = 0; li < lines.length; li++) {
-        if (!lines[li]) continue;
+        const line = lines[li];
+        if (!line) continue;
         // 0.83 ≈ ascent fraction: drops the baseline so print lands where the screen box implied.
         const opts = {
           x: ed.x,
@@ -1375,11 +1460,11 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
           color,
         };
         try {
-          page.drawText(lines[li], opts);
+          page.drawText(line, opts);
         } catch {
           // The standard fonts speak WinAnsi only — swap what they can't encode.
           try {
-            page.drawText(lines[li]!.replace(/[^\x20-\xFF]/g, "?"), opts);
+            page.drawText(line.replace(/[^\x20-\xFF]/g, "?"), opts);
           } catch {
             /* even the fallback failed; skip the line */
           }
