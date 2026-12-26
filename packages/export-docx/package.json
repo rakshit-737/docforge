@@ -18,7 +18,7 @@
     "@vitest/coverage-v8": "4.1.11",
     "docx": "^9.7.1",
     "happy-dom": "^20.0.0",
-    "katex": "^0.18.1",
+    "katex": "^0.18.4",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11"
   }

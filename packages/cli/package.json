@@ -25,9 +25,9 @@
     "@docforge/export-docx": "workspace:*",
     "docx": "^9.7.1",
     "happy-dom": "^20.0.0",
-    "highlight.js": "^11.11.1",
-    "katex": "^0.18.1",
-    "marked": "^18.0.7"
+    "highlight.js": "^11.12.0",
+    "katex": "^0.18.4",
+    "marked": "^18.0.11"
   },
   "devDependencies": {
     "@types/node": "26.4.0",
