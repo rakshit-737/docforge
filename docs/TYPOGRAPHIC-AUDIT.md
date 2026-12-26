@@ -1,5 +1,7 @@
 # DocForge — typographic audit of the current output
 
+> **Historical note:** This audit captures baseline commit `1af2452` (pre-monorepo). Links to `../src/js/engine.js` and `../src/js/docx-export.js` refer to the original single-file sources preserved on the `v1-classic` tag (`5d7b645`); their TypeScript ports live under `packages/engine/src/` and `packages/export-docx/src/`.
+
 Baseline: commit `1af2452`, `dist/DocForge.html` 1.01 MB.
 Method: the torture document in [`qa/torture.md`](../qa/torture.md) was rendered through both
 consumers and both outputs were rasterised and compared page by page — the PDF via Chrome's
