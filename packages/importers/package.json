@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "happy-dom": "^20.0.0",
+    "happy-dom": "^21.0.4",
     "jsdom": "^28.0.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11"
