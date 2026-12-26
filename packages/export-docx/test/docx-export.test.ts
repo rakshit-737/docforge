@@ -32,13 +32,15 @@ const FONT_DATA: Record<string, string> = {
   "DocForgeMono-Bold": fakeCut(6),
 };
 
-(globalThis as any).Engine = EngineFixture;
-(globalThis as any).katex = katex; // MathmlOmml reads the katex global
-(globalThis as any).docx = docxLib;
-(globalThis as any).__FONT_DATA__ = FONT_DATA;
+const g = globalThis as Record<string, unknown>;
+g.Engine = EngineFixture;
+g.katex = katex; // MathmlOmml reads the katex global
+g.docx = docxLib;
+g.__FONT_DATA__ = FONT_DATA;
 if (typeof window !== "undefined") {
-  (window as any).docx = docxLib;
-  (window as any).__FONT_DATA__ = FONT_DATA;
+  const w = window as unknown as Record<string, unknown>;
+  w.docx = docxLib;
+  w.__FONT_DATA__ = FONT_DATA;
 }
 
 function contentFrom(html: string): HTMLElement {
@@ -107,16 +109,22 @@ let runChunks: string[] = [];
 const runOf = (text: string): string => {
   const c = runChunks.find((c) => c.includes(`>${text}<`));
   expect(c, `a run containing "${text}"`).toBeDefined();
-  return c!;
+  return c ?? "";
+};
+
+const entryText = (zip: Map<string, Buffer>, name: string): string => {
+  const entry = zip.get(name);
+  if (!entry) throw new Error(`Missing zip entry: ${name}`);
+  return entry.toString("utf8");
 };
 
 beforeAll(async () => {
   const blob = await build(contentFrom(FIXTURE_HTML), SETTINGS);
   const zip = readZip(Buffer.from(await blob.arrayBuffer()));
-  docXml = zip.get("word/document.xml")!.toString("utf8");
-  stylesXml = zip.get("word/styles.xml")!.toString("utf8");
-  numXml = zip.get("word/numbering.xml")!.toString("utf8");
-  ftXml = zip.get("word/fontTable.xml")!.toString("utf8");
+  docXml = entryText(zip, "word/document.xml");
+  stylesXml = entryText(zip, "word/styles.xml");
+  numXml = entryText(zip, "word/numbering.xml");
+  ftXml = entryText(zip, "word/fontTable.xml");
   fnXml = (zip.get("word/footnotes.xml") ?? Buffer.alloc(0)).toString("utf8");
   runChunks = docXml.split("<w:r>").map((c) => "<w:r>" + c);
 });
@@ -248,9 +256,10 @@ describe("page borders", () => {
   it("draws the rule style on the section, offset from the page edge", () => {
     const pgb = docXml.match(/<w:pgBorders[^>]*>/);
     expect(pgb).not.toBeNull();
-    expect(pgb![0]).toContain('w:display="allPages"');
-    expect(pgb![0]).toContain('w:offsetFrom="page"');
-    expect(pgb![0]).toContain('w:zOrder="front"');
+    const pgbTag = pgb?.[0] ?? "";
+    expect(pgbTag).toContain('w:display="allPages"');
+    expect(pgbTag).toContain('w:offsetFrom="page"');
+    expect(pgbTag).toContain('w:zOrder="front"');
     const tops = docXml.match(/<w:top [^>]*\/>/g) || [];
     expect(
       tops.some(
@@ -321,10 +330,10 @@ describe("font embedding", () => {
     const el = contentFrom("<h1>T</h1><p>x</p>"); // no pre/code, no dfspan fonts
     const blob = await build(el, { ...SETTINGS, fontHead: "sys:Georgia", fontBody: "sys:Georgia" });
     const zip = readZip(Buffer.from(await blob.arrayBuffer()));
-    const ft = zip.get("word/fontTable.xml")!.toString("utf8");
+    const ft = entryText(zip, "word/fontTable.xml");
     expect(ft).not.toContain("DocForge");
     expect(ft).not.toContain("w:embedRegular");
     // the bare system family name rides in the styles, un-embedded
-    expect(zip.get("word/styles.xml")!.toString("utf8")).toContain('w:ascii="Georgia"');
+    expect(entryText(zip, "word/styles.xml")).toContain('w:ascii="Georgia"');
   });
 });

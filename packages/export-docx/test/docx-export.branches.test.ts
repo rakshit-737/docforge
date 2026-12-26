@@ -34,13 +34,15 @@ const FONT_DATA: Record<string, string> = {
   "DocForgeMono-Bold": fakeCut(6),
 };
 
-(globalThis as any).Engine = EngineFixture;
-(globalThis as any).katex = katex;
-(globalThis as any).docx = docxLib;
-(globalThis as any).__FONT_DATA__ = FONT_DATA;
+const g = globalThis as Record<string, unknown>;
+g.Engine = EngineFixture;
+g.katex = katex;
+g.docx = docxLib;
+g.__FONT_DATA__ = FONT_DATA;
 if (typeof window !== "undefined") {
-  (window as any).docx = docxLib;
-  (window as any).__FONT_DATA__ = FONT_DATA;
+  const w = window as unknown as Record<string, unknown>;
+  w.docx = docxLib;
+  w.__FONT_DATA__ = FONT_DATA;
 }
 
 function contentFrom(html: string): HTMLElement {
@@ -72,21 +74,27 @@ interface Pack {
   ft: string;
   runs: string[];
 }
+function readEntryText(zip: Map<string, Buffer>, name: string): string {
+  const entry = zip.get(name);
+  if (!entry) throw new Error(`Missing zip entry: ${name}`);
+  return entry.toString("utf8");
+}
+
 async function pack(el: HTMLElement, settings: DocxSettings): Promise<Pack> {
   const blob = await build(el, settings);
   const zip = readZip(Buffer.from(await blob.arrayBuffer()));
-  const doc = zip.get("word/document.xml")!.toString("utf8");
+  const doc = readEntryText(zip, "word/document.xml");
   return {
     doc,
-    styles: zip.get("word/styles.xml")!.toString("utf8"),
-    ft: zip.get("word/fontTable.xml")!.toString("utf8"),
+    styles: readEntryText(zip, "word/styles.xml"),
+    ft: readEntryText(zip, "word/fontTable.xml"),
     runs: doc.split("<w:r>").map((c) => "<w:r>" + c),
   };
 }
 const runIn = (p: Pack, text: string): string => {
   const c = p.runs.find((c) => c.includes(`>${text}<`));
   expect(c, `a run containing "${text}"`).toBeDefined();
-  return c!;
+  return c ?? "";
 };
 
 /* A 1x1 transparent PNG — enough for ImageRun, which never decodes pixels. */
@@ -220,8 +228,9 @@ beforeAll(async () => {
   E = await pack(contentFrom(COVER_HTML + "<pre><code>mono</code></pre>"), SETTINGS_E);
 
   // F: no font data at all + every lookup falling back to its default
-  delete (globalThis as any).__FONT_DATA__;
-  delete (window as any).__FONT_DATA__;
+  const win = window as unknown as Record<string, unknown>;
+  delete g.__FONT_DATA__;
+  delete win.__FONT_DATA__;
   try {
     F = await pack(contentFrom("<h1>F</h1><pre><code>x</code></pre>"), {
       ...BASE,
@@ -230,12 +239,12 @@ beforeAll(async () => {
       margins: "huge",
     });
   } finally {
-    (globalThis as any).__FONT_DATA__ = FONT_DATA;
-    (window as any).__FONT_DATA__ = FONT_DATA;
+    g.__FONT_DATA__ = FONT_DATA;
+    win.__FONT_DATA__ = FONT_DATA;
   }
 
   // G: katex missing — both math paths must fall back to printing the TeX source
-  (globalThis as any).katex = undefined;
+  g.katex = undefined;
   try {
     G = await pack(
       contentFrom(
@@ -245,7 +254,7 @@ beforeAll(async () => {
       { ...BASE },
     );
   } finally {
-    (globalThis as any).katex = katex;
+    g.katex = katex;
   }
 }, 30000);
 

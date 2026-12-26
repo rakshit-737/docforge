@@ -32,8 +32,8 @@ function mix(hex: string, other: string, k: number): string {
   // k = amount of `other`
   const a = hexRgb(hex),
     b = hexRgb(other);
-  const [r, g, bl] = a.map((v, i) => v + (b[i]! - v) * k);
-  return rgbHex(r!, g!, bl!);
+  const [r = 0, g = 0, bl = 0] = a.map((v, i) => v + ((b[i] ?? 0) - v) * k);
+  return rgbHex(r, g, bl);
 }
 function tints(accent: string) {
   return {
@@ -124,12 +124,11 @@ const FACES: Record<string, { name: string; kind: string; label: string }> = {
   garamond: { name: "DocForge Garamond", kind: "serif", label: "Garamond — classic book" },
   crimson: { name: "DocForge Crimson", kind: "serif", label: "Crimson — scholarly" },
 };
-const faceName = (key: unknown) =>
-  FACES[key as string]
-    ? FACES[key as string]!.name
-    : typeof key === "string" && key.startsWith("sys:")
-      ? key.slice(4)
-      : null;
+const faceName = (key: unknown) => {
+  const entry = FACES[key as string];
+  if (entry) return entry.name;
+  return typeof key === "string" && key.startsWith("sys:") ? key.slice(4) : null;
+};
 
 const CUT_FILE = { regular: "Regular", bold: "Bold", italic: "Italic", boldItalic: "BoldItalic" };
 

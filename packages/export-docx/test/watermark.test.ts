@@ -30,13 +30,15 @@ const FONT_DATA: Record<string, string> = {
   "DocForgeSans-Regular": fakeCut(1),
   "DocForgeSans-Bold": fakeCut(2),
 };
-(globalThis as any).Engine = EngineFixture;
-(globalThis as any).katex = katex;
-(globalThis as any).docx = docxLib;
-(globalThis as any).__FONT_DATA__ = FONT_DATA;
+const g = globalThis as Record<string, unknown>;
+g.Engine = EngineFixture;
+g.katex = katex;
+g.docx = docxLib;
+g.__FONT_DATA__ = FONT_DATA;
 if (typeof window !== "undefined") {
-  (window as any).docx = docxLib;
-  (window as any).__FONT_DATA__ = FONT_DATA;
+  const w = window as unknown as Record<string, unknown>;
+  w.docx = docxLib;
+  w.__FONT_DATA__ = FONT_DATA;
 }
 
 /* A 2×1 red PNG and a 1×1 JPEG, small enough to read as literals and real
@@ -167,7 +169,9 @@ describe("landscape", () => {
       {},
     );
     const zip = readZip(Buffer.from(await blob.arrayBuffer()));
-    const doc = zip.get("word/document.xml")!.toString("utf8");
+    const docEntry = zip.get("word/document.xml");
+    if (!docEntry) throw new Error("Missing word/document.xml");
+    const doc = docEntry.toString("utf8");
     /* A4 upright is 11905 x 16837 twips by the library's own conversion;
        w:pgSz must come out SWAPPED with the orientation named — the library
        does that swap itself, so handing it the already-turned sheet as well
@@ -180,7 +184,9 @@ describe("landscape", () => {
   it("leaves an upright document exactly as it was", async () => {
     const blob = await build(content("<h1>Tall</h1><p>Body.</p>"), BASE, {});
     const zip = readZip(Buffer.from(await blob.arrayBuffer()));
-    const doc = zip.get("word/document.xml")!.toString("utf8");
+    const docEntry = zip.get("word/document.xml");
+    if (!docEntry) throw new Error("Missing word/document.xml");
+    const doc = docEntry.toString("utf8");
     expect(doc).toContain('w:w="11905"');
     expect(doc).toContain('w:h="16837"');
     /* The library names the orientation either way; what must not change is

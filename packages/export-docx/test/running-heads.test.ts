@@ -29,13 +29,15 @@ const FONT_DATA: Record<string, string> = {
   "DocForgeSans-Regular": fakeCut(1),
   "DocForgeSans-Bold": fakeCut(2),
 };
-(globalThis as any).Engine = EngineFixture;
-(globalThis as any).katex = katex;
-(globalThis as any).docx = docxLib;
-(globalThis as any).__FONT_DATA__ = FONT_DATA;
+const g = globalThis as Record<string, unknown>;
+g.Engine = EngineFixture;
+g.katex = katex;
+g.docx = docxLib;
+g.__FONT_DATA__ = FONT_DATA;
 if (typeof window !== "undefined") {
-  (window as any).docx = docxLib;
-  (window as any).__FONT_DATA__ = FONT_DATA;
+  const w = window as unknown as Record<string, unknown>;
+  w.docx = docxLib;
+  w.__FONT_DATA__ = FONT_DATA;
 }
 
 const BASE: DocxSettings = {

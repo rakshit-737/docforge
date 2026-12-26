@@ -55,13 +55,21 @@ const fakeCut = (seed: number): Buffer => {
   return b;
 };
 
+type DocxOptions = ConstructorParameters<typeof Document>[0];
+
+function entryText(zip: Map<string, Buffer>, name: string): string {
+  const entry = zip.get(name);
+  if (!entry) throw new Error(`Missing zip entry: ${name}`);
+  return entry.toString("utf8");
+}
+
 /** A minimal package with two throwaway cut families, as build() hands them over. */
 async function packWithCuts(): Promise<Blob> {
   const doc = new Document({
     fonts: [
       { name: "DocForgeSans-Regular", data: fakeCut(1), characterSet: "00" },
       { name: "DocForgeSans-Bold", data: fakeCut(2), characterSet: "00" },
-    ] as any,
+    ] as unknown as DocxOptions["fonts"],
     sections: [
       {
         children: [
@@ -76,16 +84,17 @@ async function packWithCuts(): Promise<Blob> {
 describe("DocxFonts.embed", () => {
   it("regroups the throwaway cut families into one real family", async () => {
     const blob = await packWithCuts();
-    const beforeFt = readZip(Buffer.from(await blob.arrayBuffer()))
-      .get("word/fontTable.xml")!
-      .toString("utf8");
+    const beforeFt = entryText(
+      readZip(Buffer.from(await blob.arrayBuffer())),
+      "word/fontTable.xml",
+    );
     const pairs = [
       ...beforeFt.matchAll(
         /<w:font w:name="(DocForgeSans-\w+)">[\s\S]*?<w:embedRegular r:id="([^"]+)" w:fontKey="([^"]+)"\/>/g,
       ),
     ];
     expect(pairs.length).toBe(2);
-    const byName = new Map(pairs.map((m) => [m[1]!, { id: m[2]!, key: m[3]! }]));
+    const byName = new Map(pairs.map((m) => [m[1] ?? "", { id: m[2] ?? "", key: m[3] ?? "" }]));
 
     const out = await embed(blob, [
       {
@@ -95,12 +104,11 @@ describe("DocxFonts.embed", () => {
         cuts: { regular: "DocForgeSans-Regular", bold: "DocForgeSans-Bold" },
       },
     ]);
-    const ft = readZip(Buffer.from(await out.arrayBuffer()))
-      .get("word/fontTable.xml")!
-      .toString("utf8");
+    const ft = entryText(readZip(Buffer.from(await out.arrayBuffer())), "word/fontTable.xml");
 
-    const reg = byName.get("DocForgeSans-Regular")!;
-    const bold = byName.get("DocForgeSans-Bold")!;
+    const reg = byName.get("DocForgeSans-Regular");
+    const bold = byName.get("DocForgeSans-Bold");
+    if (!reg || !bold) throw new Error("Expected both cut entries in fontTable.xml");
     expect(ft).toContain('<w:font w:name="DocForge Sans">');
     expect(ft).toContain('<w:charset w:val="00"/>');
     expect(ft).toContain('<w:family w:val="swiss"/>');
@@ -129,7 +137,8 @@ describe("DocxFonts.embed", () => {
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
     for (const [name, bytes] of before) {
       if (name === "word/fontTable.xml") continue;
-      expect(after.get(name)!.equals(bytes), `${name} unchanged`).toBe(true);
+      const afterBytes = after.get(name);
+      expect(afterBytes?.equals(bytes), `${name} unchanged`).toBe(true);
     }
   });
 
@@ -148,9 +157,7 @@ describe("DocxFonts.embed", () => {
         cuts: { regular: "NoSuchCut" },
       },
     ]);
-    const ft = readZip(Buffer.from(await out.arrayBuffer()))
-      .get("word/fontTable.xml")!
-      .toString("utf8");
+    const ft = entryText(readZip(Buffer.from(await out.arrayBuffer())), "word/fontTable.xml");
     expect(ft).not.toContain("Ghost");
   });
 });
@@ -206,7 +213,7 @@ describe("DocxFonts.embed edge shapes", () => {
       { name: "Ghost", cuts: { regular: "Nope" } },
     ]);
     const zip = readZip(Buffer.from(await out.arrayBuffer()));
-    const ft = zip.get("word/fontTable.xml")!.toString("utf8");
+    const ft = entryText(zip, "word/fontTable.xml");
     expect(ft).toContain(
       '<w:font w:name="Fam A"><w:charset w:val="00"/>' +
         '<w:family w:val="swiss"/><w:pitch w:val="fixed"/><w:sig w:usb0="00000003"/>' +
@@ -222,6 +229,6 @@ describe("DocxFonts.embed edge shapes", () => {
     expect(ft).not.toContain("Ghost");
     expect(ft).not.toContain('w:name="CutA-Regular"');
     // untouched members are copied through
-    expect(zip.get("word/other.xml")!.toString("utf8")).toBe("<keep/>");
+    expect(entryText(zip, "word/other.xml")).toBe("<keep/>");
   });
 });
