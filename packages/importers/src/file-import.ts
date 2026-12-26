@@ -114,8 +114,9 @@ function mdTable(rows: unknown[][]): string {
     return o;
   };
   const line = (r: unknown[]) => "| " + pad(r).map(mdCell).join(" | ") + " |";
+  const head = rows[0] ?? [];
   return [
-    line(rows[0]!),
+    line(head),
     "| " + Array(width).fill("---").join(" | ") + " |",
     ...rows.slice(1).map(line),
   ].join("\n");
@@ -126,8 +127,9 @@ function parseCsv(text: string, delim: string): string[][] {
   const rows: string[][] = [[]];
   let field = "",
     q = false;
+  const currentRow = () => rows[rows.length - 1] ?? [];
   for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
+    const c = text[i] ?? "";
     if (q) {
       if (c === '"') {
         if (text[i + 1] === '"') {
@@ -137,24 +139,24 @@ function parseCsv(text: string, delim: string): string[][] {
       } else field += c;
     } else if (c === '"') q = true;
     else if (c === delim) {
-      rows[rows.length - 1]!.push(field);
+      currentRow().push(field);
       field = "";
     } else if (c === "\n" || c === "\r") {
       if (c === "\r" && text[i + 1] === "\n") i++;
-      rows[rows.length - 1]!.push(field);
+      currentRow().push(field);
       field = "";
       rows.push([]);
     } else field += c;
   }
-  rows[rows.length - 1]!.push(field);
+  currentRow().push(field);
   // drop a trailing blank record from a final newline
-  while (rows.length && rows[rows.length - 1]!.every((f) => f === "")) rows.pop();
+  while (rows.length && (rows[rows.length - 1] ?? []).every((f) => f === "")) rows.pop();
   return rows;
 }
 
 function csv(text: string): string {
   // sniff the delimiter from the first line, outside quotes
-  const first = (text.match(/^.*$/m) || [""])[0]!.replace(/"[^"]*"/g, "");
+  const first = (text.match(/^.*$/m)?.[0] ?? "").replace(/"[^"]*"/g, "");
   const counts = (
     [
       [",", 0],
@@ -163,7 +165,8 @@ function csv(text: string): string {
     ] as [string, number][]
   ).map(([ch]) => [ch, first.split(ch).length - 1] as [string, number]);
   counts.sort((a, b) => b[1] - a[1]);
-  const delim = counts[0]![1] > 0 ? counts[0]![0] : ",";
+  const top = counts[0];
+  const delim = top && top[1] > 0 ? top[0] : ",";
   // (the source file wrote the BOM as a literal U+FEFF character; ﻿ is the same regex)
   return mdTable(parseCsv(text.replace(/^﻿/, ""), delim));
 }
@@ -174,9 +177,9 @@ function csv(text: string): string {
    as their underlying serial number (styles are not interpreted). */
 const colIndex = (ref: string | null): number => {
   const m = /^([A-Z]+)/.exec(ref || "");
-  if (!m) return -1;
+  if (!m?.[1]) return -1;
   let n = 0;
-  for (const ch of m[1]!) n = n * 26 + (ch.charCodeAt(0) - 64);
+  for (const ch of m[1]) n = n * 26 + (ch.charCodeAt(0) - 64);
   return n - 1;
 };
 
@@ -237,7 +240,7 @@ async function xlsx(buf: ArrayBuffer): Promise<string> {
       }
       rows.push(out);
     }
-    while (rows.length && rows[rows.length - 1]!.every((f) => !String(f).trim())) rows.pop();
+    while (rows.length && (rows[rows.length - 1] ?? []).every((f) => !String(f).trim())) rows.pop();
     if (rows.length) parts.push(`## ${sh.getAttribute("name") || "Sheet"}\n\n${mdTable(rows)}`);
   }
   if (!parts.length) throw new Error("No readable sheets in that workbook");
@@ -288,8 +291,8 @@ async function pptx(buf: ArrayBuffer): Promise<string> {
 
   const parts: string[] = [];
   for (let i = 0; i < slides.length; i++) {
-    const path = slides[i]!;
-    if (!z.has(path)) continue;
+    const path = slides[i];
+    if (!path || !z.has(path)) continue;
     const doc = xml(await z.text(path));
     const chunks: string[] = [];
     let title = "";
@@ -382,9 +385,13 @@ async function epub(
    Markdown cells pass through; code cells become fenced blocks in the
    notebook's language; outputs are omitted (they rarely print well). */
 function ipynb(text: string): string {
-  const nb = JSON.parse(text);
+  const nb = JSON.parse(text) as {
+    metadata?: { kernelspec?: { language?: string }; language_info?: { name?: string } };
+    cells?: Array<{ cell_type?: string; source?: string | string[] }>;
+  };
   const lang = nb?.metadata?.kernelspec?.language || nb?.metadata?.language_info?.name || "";
-  const src = (c: any) => (Array.isArray(c.source) ? c.source.join("") : String(c.source || ""));
+  const src = (c: { source?: string | string[] }) =>
+    Array.isArray(c.source) ? c.source.join("") : String(c.source || "");
   const parts: string[] = [];
   for (const cell of nb.cells || []) {
     const body = src(cell).trim();

@@ -94,10 +94,17 @@ describe("tidyMessages via toHtml", () => {
 
 describe("mammoth wiring", () => {
   it("passes the style map, image converter and arrayBuffer through", async () => {
-    let seen: { input?: unknown; options?: any } = {};
+    interface MammothOptions {
+      ignoreEmptyParagraphs: boolean;
+      styleMap: string[];
+      convertImage: {
+        handler: (img: MammothImage) => Promise<{ src: string; alt: string }>;
+      };
+    }
+    let seen: { input?: unknown; options?: MammothOptions } = {};
     window.mammoth = {
       convertToHtml: async (input: unknown, options: unknown) => {
-        seen = { input, options };
+        seen = { input, options: options as MammothOptions };
         return { value: "<p>x</p>", messages: [] };
       },
       images: { imgElement: (h: unknown) => ({ handler: h }) },
@@ -105,15 +112,14 @@ describe("mammoth wiring", () => {
 
     await DocxImport.toHtml(buf);
     expect((seen.input as { arrayBuffer: ArrayBuffer }).arrayBuffer).toBe(buf);
-    expect(seen.options.ignoreEmptyParagraphs).toBe(true);
-    expect(seen.options.styleMap).toHaveLength(11);
-    expect(seen.options.styleMap[0]).toBe("u => u");
-    expect(seen.options.styleMap).toContain("highlight => mark");
+    expect(seen.options?.ignoreEmptyParagraphs).toBe(true);
+    expect(seen.options?.styleMap).toHaveLength(11);
+    expect(seen.options?.styleMap[0]).toBe("u => u");
+    expect(seen.options?.styleMap).toContain("highlight => mark");
 
     // the image callback builds a data: URI from the read base64
-    const handler = seen.options.convertImage.handler as (
-      img: MammothImage,
-    ) => Promise<{ src: string; alt: string }>;
+    const handler = seen.options?.convertImage.handler;
+    if (!handler) throw new Error("Expected convertImage handler");
     const out = await handler({
       contentType: "image/png",
       altText: "chart",
@@ -125,8 +131,8 @@ describe("mammoth wiring", () => {
   it("tolerates the pre-1.4 images.inline name", async () => {
     let convertImage: unknown = null;
     window.mammoth = {
-      convertToHtml: async (_i: unknown, options: any) => {
-        convertImage = options.convertImage;
+      convertToHtml: async (_i: unknown, options: unknown) => {
+        convertImage = (options as { convertImage?: unknown }).convertImage;
         return { value: "<p>x</p>", messages: [] };
       },
       images: { inline: (h: unknown) => ({ via: "inline", h }) },

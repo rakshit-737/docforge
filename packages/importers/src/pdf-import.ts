@@ -299,11 +299,15 @@ function groupBlocks(lines: Line[], body: number): Block[] {
   // Median vertical gap ≈ line height; anything much bigger separates paragraphs.
   const gaps: number[] = [];
   for (let i = 1; i < lines.length; i++) {
-    const g = lines[i - 1]!.y - lines[i]!.y;
+    const prevLine = lines[i - 1];
+    const currLine = lines[i];
+    if (!prevLine || !currLine) continue;
+    const g = prevLine.y - currLine.y;
     if (g > 0.1) gaps.push(g);
   }
   gaps.sort((a, b) => a - b);
-  const lineH = gaps.length ? gaps[gaps.length >> 1]! : body * 1.4;
+  const midGap = gaps[gaps.length >> 1];
+  const lineH = midGap !== undefined ? midGap : body * 1.4;
 
   // Chromium's print engine never writes ::marker glyphs into the text layer,
   // so a printed bullet list arrives as bare indented lines. Recover them by
@@ -313,7 +317,8 @@ function groupBlocks(lines: Line[], body: number): Block[] {
     const k = Math.round(l.x);
     xFreq.set(k, (xFreq.get(k) || 0) + 1);
   }
-  let baseX = Math.round(lines[0]!.x),
+  const firstLine = lines[0];
+  let baseX = firstLine ? Math.round(firstLine.x) : 0,
     bw = -1;
   for (const [k, w] of xFreq)
     if (w > bw || (w === bw && k < baseX)) {
@@ -324,7 +329,8 @@ function groupBlocks(lines: Line[], body: number): Block[] {
   const blocks: Block[] = [];
   let prev: Line | null = null;
   for (let i = 0; i < lines.length; i++) {
-    const ln = lines[i]!;
+    const ln = lines[i];
+    if (!ln) continue;
     const gap = prev ? prev.y - ln.y : Infinity;
     const near = gap <= 1.6 * lineH;
     const last = blocks[blocks.length - 1];
@@ -381,7 +387,9 @@ function groupBlocks(lines: Line[], body: number): Block[] {
 const escProse = (t: string): string => t.replace(/\|/g, "\\|").replace(/^([#>])/, "\\$1");
 
 function emitList(items: LiBlock[]): string {
-  const base = items[0]!.x;
+  const first = items[0];
+  if (!first) return "";
+  const base = first.x;
   let n = 0,
     nn = 0;
   const out: string[] = [];
@@ -422,11 +430,13 @@ async function toMarkdown(
       }
       throw err;
     }
-    const numPages = doc!.numPages;
+    if (!doc) throw new Error("Failed to open PDF document");
+    const pdfDoc = doc;
+    const numPages = pdfDoc.numPages;
 
     const pageList: PageRec[] = [];
     for (let i = 1; i <= numPages; i++) {
-      const page = await doc!.getPage(i);
+      const page = await pdfDoc.getPage(i);
       const vp = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
       // Fonts only land in commonObjs once the operator list has run; that is
@@ -502,12 +512,13 @@ async function toMarkdown(
 
     const out: string[] = [];
     for (let i = 0; i < blocks.length; i++) {
-      const b = blocks[i]!;
+      const b = blocks[i];
+      if (!b) continue;
       if (b.t === "h") {
         out.push("#".repeat(b.level) + " " + b.text.replace(/\|/g, "\\|"));
       } else if (b.t === "li") {
         const items: LiBlock[] = [b];
-        while (i + 1 < blocks.length && blocks[i + 1]!.t === "li")
+        while (i + 1 < blocks.length && blocks[i + 1]?.t === "li")
           items.push(blocks[++i] as LiBlock);
         out.push(emitList(items));
       } else {

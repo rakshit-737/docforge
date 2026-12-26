@@ -213,7 +213,6 @@ export function parseBibtex(text: string): BibEntry[] {
   const strings = new Map<string, string>();
   const re = /@(\w+)\s*[{(]/g;
   let m: RegExpExecArray | null;
-  // biome-ignore lint/suspicious/noAssignInExpressions: the exec-loop idiom
   while ((m = re.exec(text))) {
     const type = (m[1] ?? "").toLowerCase();
     let i = m.index + m[0].length;

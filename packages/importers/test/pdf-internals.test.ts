@@ -155,7 +155,7 @@ describe("buildLines (line grouping)", () => {
       612,
       new Map(),
     );
-    expect(lines[0]!.text).toBe("Hello");
+    expect(lines[0]?.text).toBe("Hello");
   });
 
   it("splits a baseline at a huge x-gap and flags the pieces", () => {
@@ -195,7 +195,7 @@ describe("buildLines (line grouping)", () => {
       612,
       boldMap,
     );
-    expect(lines[0]!.bold).toBe(true);
+    expect(lines[0]?.bold).toBe(true);
   });
 
   it("falls back to the styles map, which rarely says bold", () => {
@@ -207,7 +207,7 @@ describe("buildLines (line grouping)", () => {
       612,
       new Map(),
     );
-    expect(lines[0]!.bold).toBe(false);
+    expect(lines[0]?.bold).toBe(false);
   });
 
   it("skips whitespace-only runs", () => {
@@ -228,7 +228,7 @@ describe("buildLines (line grouping)", () => {
       612,
       new Map(),
     );
-    expect(lines[0]!.size).toBe(12);
+    expect(lines[0]?.size).toBe(12);
   });
 });
 

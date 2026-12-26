@@ -254,14 +254,16 @@ describe("detectFormat", () => {
 describe("formatEntry / toDefinitions", () => {
   it("writes an article the way the corpus specimen does", () => {
     const [a] = parseBibtex(BIB);
-    expect(formatEntry(a!)).toBe(
+    if (!a) throw new Error("Expected parsed article entry");
+    expect(formatEntry(a)).toBe(
       "Harrow, J., & Müller, K. (2015). Acoustic Emission in Thin Plates. *Journal of Applied Acoustics*, 42(3), 201–218. https://doi.org/10.1000/aa.2015.42",
     );
   });
 
   it("italicises a standalone work's own title instead", () => {
     const [, b] = parseBibtex(BIB);
-    expect(formatEntry(b!)).toBe("Vance, R. (2016). *Structural Testing*. 2nd ed. Ridge Press.");
+    if (!b) throw new Error("Expected parsed book entry");
+    expect(formatEntry(b)).toBe("Vance, R. (2016). *Structural Testing*. 2nd ed. Ridge Press.");
   });
 
   it("emits addressable dialect lines", () => {
@@ -276,7 +278,8 @@ describe("formatEntry / toDefinitions", () => {
     const [e] = parseBibtex(
       "@book{ed1, editor={Stone, Ada}, title={Collected Works}, year={1999}}",
     );
-    expect(formatEntry(e!)).toBe("Stone, A. (1999). *Collected Works*.");
+    if (!e) throw new Error("Expected parsed edited book entry");
+    expect(formatEntry(e)).toBe("Stone, A. (1999). *Collected Works*.");
   });
 
   it("is reachable from the package api", () => {
