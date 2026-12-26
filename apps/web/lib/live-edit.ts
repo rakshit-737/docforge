@@ -246,13 +246,17 @@ function tableMd(tb: HTMLElement): string {
   ].filter((tr) => !tr.closest("thead[data-repeated-header]"));
   rows.forEach((tr) => lines.push(`| ${[...tr.children].map(cellMd).join(" | ")} |`));
   if (rows.length) {
-    const aligns = [...rows[0]!.children].map((c) => c.getAttribute("align"));
-    const sep = `| ${aligns
-      .map((a) =>
-        a === "center" ? ":---:" : a === "right" ? "---:" : a === "left" ? ":---" : "---",
-      )
-      .join(" | ")} |`;
-    lines.splice(lines[0]!.startsWith("[table:") ? 2 : 1, 0, sep);
+    const firstRow = rows[0];
+    const firstLine = lines[0];
+    if (firstRow && firstLine) {
+      const aligns = [...firstRow.children].map((c) => c.getAttribute("align"));
+      const sep = `| ${aligns
+        .map((a) =>
+          a === "center" ? ":---:" : a === "right" ? "---:" : a === "left" ? ":---" : "---",
+        )
+        .join(" | ")} |`;
+      lines.splice(firstLine.startsWith("[table:") ? 2 : 1, 0, sep);
+    }
   }
   return lines.join("\n");
 }
@@ -294,7 +298,8 @@ function blockMd(el: HTMLElement): string {
   }
   if (/^H[1-6]$/.test(el.tagName)) {
     const label = el.dataset.label ? ` {#${el.dataset.label}}` : "";
-    return `${"#".repeat(+el.tagName[1]!)} ${inlineMd(el).replace(/\s+/g, " ").trim()}${label}`;
+    const level = Number(el.tagName[1] ?? 1);
+    return `${"#".repeat(level)} ${inlineMd(el).replace(/\s+/g, " ").trim()}${label}`;
   }
   if (el.tagName === "P") return inlineMd(el).trim();
   if (el.tagName === "HR") return "---";
@@ -319,8 +324,10 @@ function blockMd(el: HTMLElement): string {
    collapses the whitespace at the break), structural blocks line-wise with
    a merge when the continuation starts mid-item. */
 function serializeLogical(frags: HTMLElement[]): string {
-  if (frags.length === 1) return blockMd(frags[0]!);
-  const tag = frags[0]!.tagName;
+  const firstFrag = frags[0];
+  if (!firstFrag) return "";
+  if (frags.length === 1) return blockMd(firstFrag);
+  const tag = firstFrag.tagName;
   if (/^(P|H[1-6])$/.test(tag)) {
     return frags.map(blockMd).reduce((a, b) => {
       if (!a) return b;
@@ -328,18 +335,20 @@ function serializeLogical(frags: HTMLElement[]): string {
       return a + (/\s$/.test(a) || /^\s/.test(b) ? "" : " ") + b;
     }, "");
   }
-  let lines = blockMd(frags[0]!).split("\n");
+  let lines = blockMd(firstFrag).split("\n");
   for (let i = 1; i < frags.length; i++) {
+    const frag = frags[i];
+    if (!frag) continue;
     // continuation fragments carry cloned attributes — drop their duplicate
     // caption line and separator row before stitching
-    let bLines = blockMd(frags[i]!)
+    let bLines = blockMd(frag)
       .split("\n")
       .filter((l) => !/^\|\s*:?-{3}/.test(l) && !/^\[table:/.test(l));
-    const contFirst =
-      frags[i]!.firstElementChild && frags[i]!.firstElementChild!.hasAttribute("data-split-from");
+    const contFirst = frag.firstElementChild?.hasAttribute("data-split-from");
     if (contFirst && lines.length && bLines.length && tag !== "TABLE") {
-      const b0 = bLines[0]!.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/^>\s?/, "");
-      lines[lines.length - 1] += (/\s$/.test(lines[lines.length - 1]!) ? "" : " ") + b0;
+      const b0 = (bLines[0] ?? "").replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/^>\s?/, "");
+      const prevLine = lines[lines.length - 1] ?? "";
+      lines[lines.length - 1] = prevLine + (/\s$/.test(prevLine) ? "" : " ") + b0;
       bLines = bLines.slice(1);
     }
     lines = lines.concat(bLines);
@@ -567,8 +576,9 @@ export class LiveEdit {
     if (!this.deck) return out;
     for (const el of this.deck.querySelectorAll<HTMLElement>(TOP_SEL)) {
       const ref = el.getAttribute("data-ref") || "";
-      if (ref && byRef.has(ref) && el.hasAttribute("data-split-from")) {
-        byRef.get(ref)!.frags.push(el);
+      const existing = ref ? byRef.get(ref) : undefined;
+      if (existing && el.hasAttribute("data-split-from")) {
+        existing.frags.push(el);
         continue;
       }
       const entry: TopEntry = {
@@ -644,8 +654,12 @@ export class LiveEdit {
     /* fold in fresh unstamped siblings sitting inside or against the window —
        DOM-ordered .content children between (and touching) the slice */
     const sliceEls = entries.slice(lo, hi + 1);
-    const first = sliceEls[0]!.frags[0]!;
-    const last = sliceEls[sliceEls.length - 1]!.frags.at(-1)!;
+    const first = sliceEls[0]?.frags[0];
+    const last = sliceEls[sliceEls.length - 1]?.frags.at(-1);
+    if (!first || !last) {
+      hooks.revert();
+      return;
+    }
     const domSlice: HTMLElement[] = [];
     const pages = [...deck.querySelectorAll<HTMLElement>(".pagedjs_page .content")];
     let on = false;
@@ -791,13 +805,15 @@ export class LiveEdit {
     const contTop = hooks.scroller.getBoundingClientRect().top;
     const els = [...deck.querySelectorAll<HTMLElement>(TOP_SEL)];
     for (let i = 0; i < els.length; i++) {
-      const r = els[i]!.getBoundingClientRect();
+      const el = els[i];
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
       if (r.height && r.bottom > contTop + 1) {
-        const ss = Number(els[i]!.dataset.ss);
+        const ss = Number(el.dataset.ss);
         // a block split across pages shares one ss — remember WHICH fragment
         // was on screen, or the restore lands a page early
         let fragIdx = 0;
-        for (let j = i - 1; j >= 0 && Number(els[j]!.dataset.ss) === ss; j--) fragIdx++;
+        for (let j = i - 1; j >= 0 && Number(els[j]?.dataset.ss) === ss; j--) fragIdx++;
         return { ss, fragIdx, delta: r.top - contTop };
       }
     }
@@ -812,7 +828,7 @@ export class LiveEdit {
     const matches = els.filter((el) => Number(el.dataset.ss) === a.ss);
     let best: HTMLElement | null = null;
     if (matches.length) {
-      best = matches[Math.min(a.fragIdx || 0, matches.length - 1)]!;
+      best = matches[Math.min(a.fragIdx || 0, matches.length - 1)] ?? null;
     } else {
       for (const el of els) {
         const ss = Number(el.dataset.ss);
@@ -828,7 +844,7 @@ export class LiveEdit {
     // scrollTop live in the same coordinate space and z stays 1, as classic.
     if (deck.style.transform?.includes("scale(")) {
       const m = deck.style.transform.match(/scale\(([^)]+)\)/);
-      if (m) z = parseFloat(m[1]!) || 1;
+      if (m?.[1]) z = parseFloat(m[1]) || 1;
     }
     hooks.scroller.scrollTop += shift / z;
   }
