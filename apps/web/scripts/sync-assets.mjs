@@ -92,8 +92,8 @@ for (const f of readdirSync(join(REPO, "fonts"))
 }
 writeFileSync(join(PUB, "fonts.css"), css);
 
-/* Compile the service worker (Serwist as a runtime lib; the @serwist/next
-   plugin is webpack-only and this app builds on Turbopack). */
+/* Compile the service worker with esbuild (Serwist is used as a runtime lib
+   since this app builds on Turbopack). */
 const revHash = createHash("sha256");
 for (const file of [
   join(APP, "app", "sw.ts"),

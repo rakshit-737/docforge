@@ -2,7 +2,7 @@
 /* The studio's service worker — full offline after first load (§5.3: the
    studio works with the network cable cut). Serwist is used as a runtime
    library and this file is compiled to public/sw.js by scripts/sync-assets
-   (the @serwist/next plugin is webpack-only; the app builds on Turbopack),
+   (via esbuild, since the app builds on Turbopack),
    so there is no injected precache manifest: the caches fill as you visit,
    and every studio asset is same-origin, so one full load = offline forever.
    sw-register.tsx registers it in production. */
@@ -52,8 +52,15 @@ self.addEventListener("install", (event) => {
   };
   event.waitUntil(
     Promise.all([
-      warm(PAGES_CACHE, ["/studio", "/pdf"]),
-      warm(SURFACE_CACHE, ["/doc.css", "/fonts.css", "/katex-inline.css"]),
+      warm(PAGES_CACHE, ["/", "/studio", "/pdf"]),
+      warm(SURFACE_CACHE, [
+        "/doc.css",
+        "/fonts.css",
+        "/katex-inline.css",
+        "/pdf.worker.min.mjs",
+        "/manifest.webmanifest",
+        "/icon.svg",
+      ]),
       warm(FONT_CACHE, ["/fonts/DocForgeInter-Regular.ttf", "/fonts/DocForgeMono-Regular.ttf"]),
     ]).catch(() => undefined),
   );
