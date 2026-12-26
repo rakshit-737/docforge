@@ -151,8 +151,10 @@ export async function buildStandaloneHtml(
   /* `.doc` and the theme class are what doc.css hangs everything on; the
      wrapper reproduces the shape the preview composes into, minus the pages. */
   const theme = (settings.theme as string) || "modern";
+  const lang =
+    typeof settings.lang === "string" && settings.lang.trim() ? settings.lang.trim() : "en";
   return `<!doctype html>
-<html lang="en">
+<html lang="${escapeHtml(lang)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
