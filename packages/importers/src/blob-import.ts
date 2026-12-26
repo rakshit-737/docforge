@@ -27,7 +27,7 @@ export async function importGlobalScript(src: string, epilogue: string): Promise
   });
   const url = URL.createObjectURL(blob);
   try {
-    await import(/* @vite-ignore */ url);
+    await import(/* @vite-ignore */ /* turbopackIgnore: true */ url);
   } finally {
     URL.revokeObjectURL(url);
   }
