@@ -25,7 +25,11 @@ const serwist = new Serwist({
     {
       // pages: fresh when the wire is up, cached quickly when flaky or cut
       matcher: ({ request }) => request.mode === "navigate",
-      handler: new NetworkFirst({ cacheName: PAGES_CACHE, networkTimeoutSeconds: 1.5 }),
+      handler: new NetworkFirst({
+        cacheName: PAGES_CACHE,
+        networkTimeoutSeconds: 1.5,
+        matchOptions: { ignoreSearch: true },
+      }),
     },
     {
       // hashed build assets are immutable

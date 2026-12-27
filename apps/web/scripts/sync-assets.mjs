@@ -97,11 +97,15 @@ writeFileSync(join(PUB, "fonts.css"), css);
 const revHash = createHash("sha256");
 for (const file of [
   join(APP, "app", "sw.ts"),
+  join(APP, "app", "manifest.ts"),
   join(APP, "package.json"),
   join(PUB, "doc.css"),
   join(PUB, "fonts.css"),
+  join(PUB, "katex-inline.css"),
+  join(PUB, "pdf.worker.min.mjs"),
+  join(PUB, "icon.svg"),
 ]) {
-  revHash.update(readFileSync(file));
+  if (existsSync(file)) revHash.update(readFileSync(file));
 }
 const swRev = revHash.digest("hex").slice(0, 10);
 
