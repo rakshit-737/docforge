@@ -262,7 +262,7 @@ function parseXml(src: string): XmlNode {
       el.attrs[local(attrName)] = dec(v);
     }
     top().kids.push(el);
-    if (!selfClose && !EMPTY_EL[el.name]) stack.push(el);
+    if (!selfClose && !Object.hasOwn(EMPTY_EL, el.name)) stack.push(el);
   }
   return doc;
 }
@@ -493,7 +493,7 @@ function glyphCount(s: string): number {
    lim, log, det, max. A single-letter <mi> is the italic variable Word already
    defaults to, so it needs no run properties at all. */
 function runProps(name: string, txt: string, mv: string): string {
-  const v = mv && VARIANT[mv];
+  const v = mv && Object.hasOwn(VARIANT, mv) ? VARIANT[mv] : undefined;
   if (v) return rpr(v[0], v[1]);
   if (name === "mi") return glyphCount(txt) > 1 ? rpr("", "p") : "";
   return rpr("", "p");
@@ -763,7 +763,7 @@ function emitNode(nd: XmlNode, ctx: Ctx, out: Atom[]): void {
 
   if (TOKEN[nd.name] && !hasEl(nd)) {
     let t = clean(textOf(nd));
-    if (nd.name === "ms") t = (nd.attrs.lquote || '"') + t + (nd.attrs.rquote || '"');
+    if (nd.name === "ms") t = clean(nd.attrs.lquote || '"') + t + clean(nd.attrs.rquote || '"');
     /* KaTeX writes \, and \; as an <mtext> of plain spaces — about 1/6 em each. */
     if (t && !/\S/.test(t)) t = spaceChars(t.length / 6);
     if (!t) return;
@@ -863,9 +863,9 @@ function emitNode(nd: XmlNode, ctx: Ctx, out: Atom[]): void {
       });
       return;
     case "mfenced": {
-      const o = nd.attrs.open === undefined ? "(" : nd.attrs.open;
-      const c = nd.attrs.close === undefined ? ")" : nd.attrs.close;
-      const s = nd.attrs.separators === undefined ? "," : nd.attrs.separators;
+      const o = clean(nd.attrs.open === undefined ? "(" : nd.attrs.open);
+      const c = clean(nd.attrs.close === undefined ? ")" : nd.attrs.close);
+      const s = clean(nd.attrs.separators === undefined ? "," : nd.attrs.separators);
       out.push({ x: emitFenced(fenced(o, c, k, s.charAt(0) || ""), ctx) });
       return;
     }
