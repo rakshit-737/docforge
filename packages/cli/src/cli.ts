@@ -14,10 +14,11 @@
    registers its marked extensions at import time, so order is law.
    ============================================================ */
 
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Attachments, Settings as EngineSettings } from "@docforge/engine";
 import type { DocxSettings } from "@docforge/export-docx";
 
@@ -161,6 +162,7 @@ const CHOICES: Record<string, string[]> = {
   borderStyle: ["none", "rule", "double", "triple", "dashed", "dotted", "thickthin", "thinthick"],
   borderWeight: ["fine", "medium", "bold"],
   borderColor: ["ink", "accent"],
+  citeStyle: ["ieee", "apa", "apa7"],
   lineSpacing: ["default", "1", "1.15", "1.5", "2"],
 };
 
@@ -204,13 +206,19 @@ function setOverride(o: CliOptions, key: string, raw: string): void {
     o.errors.push(`--letterhead must be a PNG or JPEG file (got "${raw}")`);
     return;
   }
-  if (key === "letterheadSize" && !(Number.parseFloat(raw) > 0)) {
-    o.errors.push(`--letterhead-size must be a height in millimetres (got "${raw}")`);
-    return;
+  if (key === "letterheadSize") {
+    const n = Number.parseFloat(raw);
+    if (!Number.isFinite(n) || n <= 0) {
+      o.errors.push(`--letterhead-size must be a height in millimetres (got "${raw}")`);
+      return;
+    }
   }
-  if (key === "baseSize" && !(Number.parseFloat(raw) > 0)) {
-    o.errors.push(`--base-size must be a point size (got "${raw}")`);
-    return;
+  if (key === "baseSize") {
+    const n = Number.parseFloat(raw);
+    if (!Number.isFinite(n) || n <= 0) {
+      o.errors.push(`--base-size must be a point size (got "${raw}")`);
+      return;
+    }
   }
   o.overrides[key] = value;
 }
@@ -350,13 +358,15 @@ function readInput(input: string): { sourcePath: string; source: string } {
 async function renderSource(
   source: string,
   settings: CliSettings,
-): Promise<{ doc: HTMLDivElement; engine: EngineApi }> {
+): Promise<{ doc: HTMLDivElement; engine: EngineApi; close: () => Promise<void> }> {
   const g = globalThis as unknown as Record<string, unknown>;
 
   /* 1 — the DOM. One happy-dom Window plays browser: its constructors and
      document land on globalThis, where the packages read them ambiently. */
   const { Window } = await import("happy-dom");
-  const win = new Window() as unknown as Record<string, unknown>;
+  const win = new Window() as unknown as Record<string, unknown> & {
+    happyDOM?: { close?: () => Promise<void> };
+  };
   /* Standards mode, not quirks — katex checks document.compatMode at import
      time and warns loudly. happy-dom leaves it undefined, so declare what is
      true of the studio's documents (they always carry a doctype). */
@@ -407,7 +417,14 @@ async function renderSource(
 
   /* 5a — render: the same call the studio makes. */
   const { doc } = engineMod.api.render(source, settings as EngineSettings, {} as Attachments);
-  return { doc, engine: engineMod.api };
+  const close = async () => {
+    try {
+      await win.happyDOM?.close?.();
+    } catch {
+      /* already closed */
+    }
+  };
+  return { doc, engine: engineMod.api, close };
 }
 
 /** Render the source and write the .docx; returns the output path. */
@@ -415,26 +432,32 @@ export async function buildDocxFile(
   input: string,
   outDir: string | null,
   settings: CliSettings,
+  rendered?: { doc: HTMLDivElement; engine: EngineApi },
 ): Promise<string> {
   const { sourcePath, source } = readInput(input);
 
   /* 5b — export: the studio's second call. */
-  const { doc } = await renderSource(source, settings);
-  const content = doc.querySelector<HTMLElement>(".content");
-  if (!content) throw new CliError("render produced no .content element");
-  const docxExportMod = await import("@docforge/export-docx");
-  const blob = await docxExportMod.api.DocxExport.build(
-    content,
-    settings as unknown as DocxSettings,
-    {},
-  );
+  const own = rendered ? null : await renderSource(source, settings);
+  const { doc } = rendered ?? (own as { doc: HTMLDivElement; engine: EngineApi });
+  try {
+    const content = doc.querySelector<HTMLElement>(".content");
+    if (!content) throw new CliError("render produced no .content element");
+    const docxExportMod = await import("@docforge/export-docx");
+    const blob = await docxExportMod.api.DocxExport.build(
+      content,
+      settings as unknown as DocxSettings,
+      {},
+    );
 
-  /* 6 — write <input stem>.docx next to the input, or into --out. */
-  const dir = outDir ? resolve(process.cwd(), outDir) : dirname(sourcePath);
-  mkdirSync(dir, { recursive: true });
-  const outPath = join(dir, `${basename(sourcePath, extname(sourcePath))}.docx`);
-  writeFileSync(outPath, new Uint8Array(await blob.arrayBuffer()));
-  return outPath;
+    /* 6 — write <input stem>.docx next to the input, or into --out. */
+    const dir = outDir ? resolve(process.cwd(), outDir) : dirname(sourcePath);
+    mkdirSync(dir, { recursive: true });
+    const outPath = join(dir, `${basename(sourcePath, extname(sourcePath))}.docx`);
+    writeFileSync(outPath, new Uint8Array(await blob.arrayBuffer()));
+    return outPath;
+  } finally {
+    await own?.close();
+  }
 }
 
 /* ---------------- direct PDF export (the issue #9 spike) ----------------
@@ -641,16 +664,20 @@ function composePrintHtml(docHtml: string, css: string, pagedJs: string, title: 
   const guard = (js: string) => js.replace(/<\/script/gi, "<\\/script");
   const escHtml = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const nonce = randomBytes(16).toString("hex");
+  const csp =
+    `default-src 'none'; img-src data: blob:; font-src data: blob:; ` +
+    `style-src 'unsafe-inline' blob:; script-src 'nonce-${nonce}'; connect-src blob:;`;
   return [
     "<!doctype html>",
-    `<html><head><meta charset="utf-8"><title>${escHtml(title)}</title>`,
+    `<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${escHtml(title)}</title>`,
     "<style>html,body{margin:0;padding:0;background:#fff}</style>",
     "</head><body>",
-    `<script>${guard(pagedJs)}</script>`,
+    `<script nonce="${nonce}">${guard(pagedJs)}</script>`,
     // the same alias line the root build.mjs writes after the UMD
-    "<script>window.Paged = window.Paged || window.PagedModule;</script>",
-    `<script>window.__DOC_HTML__=${guard(JSON.stringify(docHtml))};window.__DOC_CSS__=${guard(JSON.stringify(css))};</script>`,
-    `<script>${PRINT_DRIVER}</script>`,
+    `<script nonce="${nonce}">window.Paged = window.Paged || window.PagedModule;</script>`,
+    `<script nonce="${nonce}">window.__DOC_HTML__=${guard(JSON.stringify(docHtml))};window.__DOC_CSS__=${guard(JSON.stringify(css))};</script>`,
+    `<script nonce="${nonce}">${PRINT_DRIVER}</script>`,
     "</body></html>",
   ].join("\n");
 }
@@ -661,6 +688,7 @@ export async function buildPdfFile(
   input: string,
   outDir: string | null,
   settings: CliSettings,
+  rendered?: { doc: HTMLDivElement; engine: EngineApi },
 ): Promise<{ path: string; pages: number }> {
   const { sourcePath, source } = readInput(input);
   const assets = readPrintAssets();
@@ -675,7 +703,8 @@ export async function buildPdfFile(
     );
   }
 
-  const { doc, engine } = await renderSource(source, settings);
+  const own = rendered ? null : await renderSource(source, settings);
+  const { doc, engine } = rendered ?? (own as { doc: HTMLDivElement; engine: EngineApi });
   const css =
     engine.fontFaceCss() +
     assets.katexCss +
@@ -700,7 +729,7 @@ export async function buildPdfFile(
     const page = await browser.newPage();
     page.setDefaultTimeout(PRINT_TIMEOUT);
     page.setDefaultNavigationTimeout(PRINT_TIMEOUT);
-    await page.goto(`file:///${tmpHtml.replace(/\\/g, "/")}`);
+    await page.goto(pathToFileURL(tmpHtml).href);
     await page.waitForFunction(
       () => (window as unknown as { __done?: boolean }).__done === true,
       undefined,
@@ -724,6 +753,7 @@ export async function buildPdfFile(
     });
     return { path: outPath, pages };
   } finally {
+    await own?.close();
     if (browser) await browser.close().catch(() => {});
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -762,10 +792,11 @@ Document
   --theme <name>         modern | executive | academic | minimal
   --accent <#hex>        accent colour (default: the theme's own pairing)
   --page <size>          A4 | Letter
+  --orientation <dir>    portrait | landscape
   --margins <preset>     normal | narrow | wide
   --font-head <key>      --font-body <key>       face key or sys:Family Name
   --base-size <pt>       --line-spacing <n>      1 | 1.15 | 1.5 | 2
-  --cite-style <name>    citation style (default ieee)
+  --cite-style <name>    ieee | apa | apa7 (default ieee)
 
 Switches
   --cover  --numbered  --justify  --h1break  --hard-wrap
@@ -813,31 +844,42 @@ export async function main(argv: string[]): Promise<number> {
   if (settings.letterhead && !settings.letterhead.startsWith("data:")) {
     settings.letterhead = letterheadDataUrl(settings.letterhead);
   }
-  if (o.docx) {
-    const outPath = await buildDocxFile(o.input, o.out, settings);
-    const kb = (readFileSync(outPath).length / 1024).toFixed(1);
-    process.stdout.write(`wrote ${outPath} (${kb} KB · ${settings.theme} · ${settings.page})\n`);
-  }
-  if (o.pdf) {
-    const { path: outPath, pages } = await buildPdfFile(o.input, o.out, settings);
-    const kb = (readFileSync(outPath).length / 1024).toFixed(1);
-    process.stdout.write(
-      `wrote ${outPath} (${kb} KB · ${pages} page${pages === 1 ? "" : "s"} · ${settings.theme} · ${settings.page} · outline + tagged)\n`,
-    );
+  const shared =
+    o.docx && o.pdf ? await renderSource(readInput(o.input).source, settings) : undefined;
+  try {
+    if (o.docx) {
+      const outPath = await buildDocxFile(o.input, o.out, settings, shared);
+      const kb = (readFileSync(outPath).length / 1024).toFixed(1);
+      process.stdout.write(`wrote ${outPath} (${kb} KB · ${settings.theme} · ${settings.page})\n`);
+    }
+    if (o.pdf) {
+      const { path: outPath, pages } = await buildPdfFile(o.input, o.out, settings, shared);
+      const kb = (readFileSync(outPath).length / 1024).toFixed(1);
+      process.stdout.write(
+        `wrote ${outPath} (${kb} KB · ${pages} page${pages === 1 ? "" : "s"} · ${settings.theme} · ${settings.page} · outline + tagged)\n`,
+      );
+    }
+  } finally {
+    await shared?.close();
   }
   return 0;
 }
 
-main(process.argv).then(
-  (code) => process.exit(code),
-  (err: unknown) => {
-    const msg =
-      err instanceof CliError
-        ? err.message
-        : err instanceof Error
-          ? (err.stack ?? err.message)
-          : String(err);
-    process.stderr.write(`docforge: ${msg}\n`);
-    process.exit(1);
-  },
-);
+const isEntry =
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isEntry) {
+  main(process.argv).then(
+    (code) => process.exit(code),
+    (err: unknown) => {
+      const msg =
+        err instanceof CliError
+          ? err.message
+          : err instanceof Error
+            ? (err.stack ?? err.message)
+            : String(err);
+      process.stderr.write(`docforge: ${msg}\n`);
+      process.exit(1);
+    },
+  );
+}
