@@ -78,6 +78,7 @@ describe("nextMarker", () => {
     expect(nextMarker(mustRead("- a"))).toBe("- ");
     expect(nextMarker(mustRead("3. a"))).toBe("4. ");
     expect(nextMarker(mustRead("9) a"))).toBe("10) ");
+    expect(nextMarker(mustRead("01. a"))).toBe("2. ");
     expect(nextMarker(mustRead("- [x] a"))).toBe("- [ ] ");
   });
 });

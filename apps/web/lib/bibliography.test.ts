@@ -20,6 +20,14 @@ describe("definedKeys / citedKeys", () => {
   it("reads the calls, locator and all, and never counts a definition as one", () => {
     expect([...citedKeys(src)].sort()).toEqual(["one", "three", "two"]);
   });
+
+  it("ignores definitions, citations, and [references] inside fenced code blocks", () => {
+    const fenced = "```md\n[@fake]: Fake.\nSee [@ghost]\n[references]\n```\nReal [@real].";
+    expect([...definedKeys(fenced)]).toEqual([]);
+    expect([...citedKeys(fenced)]).toEqual(["real"]);
+    const merged = mergeDefinitions(fenced, "[@real]: Real, A.");
+    expect(merged.source.trimEnd().endsWith("[@real]: Real, A.")).toBe(true);
+  });
 });
 
 describe("mergeDefinitions", () => {

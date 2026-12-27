@@ -51,6 +51,25 @@ describe("documentStats — words", () => {
   it("survives an unterminated fence without eating the document", () => {
     expect(documentStats("Before.\n\n```\nunclosed").words).toBe(1);
   });
+
+  it("ignores tilde fences and furniture inside fenced code blocks", () => {
+    const src = [
+      "Prose.",
+      "~~~md",
+      "# Not a heading",
+      "[screenshot: Not a figure]",
+      "[@notcited]",
+      "[^1]: not a note",
+      "~~~",
+      "Also $$x = 1$$.",
+    ].join("\n");
+    const s = documentStats(src);
+    expect(s.headings).toBe(0);
+    expect(s.figures).toBe(0);
+    expect(s.footnotes).toBe(0);
+    expect(s.citations).toBe(0);
+    expect(s.equations).toBe(1);
+  });
 });
 
 describe("documentStats — the furniture it counts on purpose", () => {

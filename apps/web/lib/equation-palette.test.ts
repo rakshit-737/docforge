@@ -76,6 +76,12 @@ describe("insideMath", () => {
   it("treats an unclosed span as inside — the writer is mid-equation", () => {
     expect(insideMath("Half written $x +", 17)).toBe(true);
   });
+
+  it("ignores dollar signs inside fenced code blocks and inline code spans", () => {
+    const src = "Use `$HOME` and\n```bash\necho $PATH\n```\nnow prose";
+    expect(insideMath(src, src.length)).toBe(false);
+    expect(insideMath("```sh\n$x", 8)).toBe(false);
+  });
 });
 
 describe("insertionFor", () => {

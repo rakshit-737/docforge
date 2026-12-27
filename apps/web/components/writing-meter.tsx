@@ -7,28 +7,38 @@
    Quiet by construction: mono, tertiary ink, no colour until the goal is met,
    and never a scold. */
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useMemo, useState } from "react";
-import { documentStats, goalLabel, goalProgress, shortStats } from "@/lib/doc-stats";
+import { useEffect, useState } from "react";
+import { type DocStats, documentStats, goalLabel, goalProgress, shortStats } from "@/lib/doc-stats";
 import { useDocStore } from "@/lib/store";
 import { useSessionGoal } from "@/lib/writing-session";
 
 const PRESETS = [250, 500, 1000, 2000];
+const DEBOUNCE_THRESHOLD = 20_000;
 
 export function WritingMeter() {
   const source = useDocStore((s) => s.source);
+  const docEpoch = useDocStore((s) => s.docEpoch);
   const goal = useSessionGoal((s) => s.goal);
   const setGoal = useSessionGoal((s) => s.set);
   const clearGoal = useSessionGoal((s) => s.clear);
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState("");
+  const [stats, setStats] = useState<DocStats>(() => documentStats(source));
 
   useEffect(() => {
-    useSessionGoal.getState().restore();
-  }, []);
+    if (docEpoch >= 0) useSessionGoal.getState().restore();
+  }, [docEpoch]);
 
-  /* The count walks the whole source, so it is memoised against it — typing
-     must not pay for a recount on every keystroke beyond this one pass. */
-  const stats = useMemo(() => documentStats(source), [source]);
+  /* Recompute immediately for ordinary drafts; debounce large manuscripts so
+     keystrokes never pay for full regex scans on every frame. */
+  useEffect(() => {
+    if (source.length < DEBOUNCE_THRESHOLD) {
+      setStats(documentStats(source));
+      return;
+    }
+    const timer = window.setTimeout(() => setStats(documentStats(source)), 180);
+    return () => window.clearTimeout(timer);
+  }, [source]);
   const progress = goal ? goalProgress(stats.words, goal.start, goal.target) : null;
 
   return (

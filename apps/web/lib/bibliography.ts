@@ -13,17 +13,46 @@
         reader typing them would put them.
      3. Nothing else in the source moves. */
 
-/** Keys the document already defines (`[@key]: …` at the start of a line). */
+function updateFenceState(
+  line: string,
+  fence: { char: string; len: number } | null,
+): { char: string; len: number } | null {
+  const m = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+  if (!m) return fence;
+  const mark = m[1] ?? "";
+  if (!fence) return { char: mark[0] ?? "`", len: mark.length };
+  if (mark[0] === fence.char && mark.length >= fence.len && /^\s*$/.test(line.slice(m[0].length))) {
+    return null;
+  }
+  return fence;
+}
+
+/** Keys the document already defines (`[@key]: …` at the start of a line, outside fences). */
 export function definedKeys(source: string): Set<string> {
   const out = new Set<string>();
-  for (const m of source.matchAll(/^\[@([^\]\s,]+)\]:/gm)) out.add(m[1] as string);
+  let fence: { char: string; len: number } | null = null;
+  for (const line of source.split("\n")) {
+    const next = updateFenceState(line, fence);
+    if (next !== fence || fence) {
+      fence = next;
+      continue;
+    }
+    const m = /^\[@([^\]\s,]+)\]:/.exec(line);
+    if (m?.[1]) out.add(m[1]);
+  }
   return out;
 }
 
-/** Keys the document cites (`[@key]` or `[@key, p. 3]`), definitions aside. */
+/** Keys the document cites (`[@key]` or `[@key, p. 3]`), definitions and fences aside. */
 export function citedKeys(source: string): Set<string> {
   const out = new Set<string>();
+  let fence: { char: string; len: number } | null = null;
   for (const line of source.split("\n")) {
+    const next = updateFenceState(line, fence);
+    if (next !== fence || fence) {
+      fence = next;
+      continue;
+    }
     if (/^\[@[^\]\s,]+\]:/.test(line)) continue; // a definition is not a citation
     for (const m of line.matchAll(/\[@([^\]\s,]+)(?:,\s*[^\]]+)?\]/g)) out.add(m[1] as string);
   }
@@ -57,10 +86,24 @@ export function mergeDefinitions(source: string, definitions: string): MergeResu
   if (lines.length === 0) return { source, added, skipped };
 
   const block = lines.join("\n");
-  const marker = source.split("\n").findIndex((l) => /^\s*\[references\]\s*$/.test(l));
+  const srcLines = source.split("\n");
+  let fence: { char: string; len: number } | null = null;
+  let marker = -1;
+  for (let i = 0; i < srcLines.length; i++) {
+    const line = srcLines[i] ?? "";
+    const next = updateFenceState(line, fence);
+    if (next !== fence || fence) {
+      fence = next;
+      continue;
+    }
+    if (/^\s*\[references\]\s*$/.test(line)) {
+      marker = i;
+      break;
+    }
+  }
   if (marker >= 0) {
-    const before = source.split("\n").slice(0, marker);
-    const after = source.split("\n").slice(marker);
+    const before = srcLines.slice(0, marker);
+    const after = srcLines.slice(marker);
     while (before.length && before[before.length - 1]?.trim() === "") before.pop();
     return { source: [...before, "", block, "", ...after].join("\n"), added, skipped };
   }

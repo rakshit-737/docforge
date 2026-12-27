@@ -65,7 +65,7 @@ export function readMarker(line: string): ListMarker | null {
 /** The marker the NEXT item should carry: ordered lists count on. */
 export function nextMarker(m: ListMarker): string {
   if (m.number == null) return m.marker;
-  const tail = m.marker.slice(String(m.number).length);
+  const tail = m.marker.replace(/^\d+/, "");
   return `${m.number + 1}${tail}`;
 }
 

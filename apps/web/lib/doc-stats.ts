@@ -26,10 +26,37 @@ export interface DocStats {
   readingMinutes: number;
 }
 
+/** Strip both backtick and tilde fenced code blocks (honouring fence length). */
+function stripFences(source: string): string {
+  let fence: { char: string; len: number } | null = null;
+  const out: string[] = [];
+  for (const line of source.split("\n")) {
+    const fm = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const mark = fm[1] ?? "";
+      if (!fence) {
+        fence = { char: mark[0] ?? "`", len: mark.length };
+        out.push("");
+        continue;
+      }
+      if (
+        mark[0] === fence.char &&
+        mark.length >= fence.len &&
+        /^\s*$/.test(line.slice(fm[0].length))
+      ) {
+        fence = null;
+        out.push("");
+        continue;
+      }
+    }
+    if (!fence) out.push(line);
+  }
+  return out.join("\n");
+}
+
 /** The document with its non-prose stripped: fences, furniture lines,
     definitions, and the markup characters themselves. */
-function proseOf(source: string): string {
-  const withoutFences = source.replace(/```[\s\S]*?(?:```|$)/g, "\n");
+function proseOf(withoutFences: string): string {
   const lines = withoutFences.split("\n").filter((line) => {
     const t = line.trim();
     if (!t) return false;
@@ -56,26 +83,31 @@ function proseOf(source: string): string {
 const count = (re: RegExp, source: string): number => (source.match(re) ?? []).length;
 
 export function documentStats(source: string): DocStats {
-  const prose = proseOf(source);
+  const withoutFences = stripFences(source);
+  const prose = proseOf(withoutFences);
   const words = (prose.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).length;
   const paragraphs = prose
     .split(/\n{2,}/)
     .filter((p) => p.trim() && !/^\s{0,3}#{1,6}\s/.test(p)).length;
+  const withoutDisplayMath = withoutFences.replace(/\$\$[\s\S]*?\$\$/g, " ");
+  const displayEquations = count(/\$\$[\s\S]*?\$\$/g, withoutFences);
+  const inlineEquations = count(/\$[^$\n]+\$/g, withoutDisplayMath);
   return {
     words,
     characters: source.length,
     paragraphs,
-    headings: count(/^\s{0,3}#{1,6}\s+\S/gm, source),
-    figures: count(/^\s*\[screenshot:/gim, source),
-    tables: count(/^\s*\|[^|\n]*\|/gm, source)
-      ? count(/^\s*\|\s*[-:]+\s*(\|\s*[-:]+\s*)+\|/gm, source)
+    headings: count(/^\s{0,3}#{1,6}\s+\S/gm, withoutFences),
+    figures: count(/^\s*\[screenshot:/gim, withoutFences),
+    tables: count(/^\s*\|[^|\n]*\|/gm, withoutFences)
+      ? count(/^\s*\|\s*[-:]+\s*(\|\s*[-:]+\s*)+\|/gm, withoutFences)
       : 0,
-    equations: count(/\$\$[\s\S]*?\$\$/g, source) + count(/\$[^$\n]+\$/g, source),
-    footnotes: count(/^\s*\[\^[^\]]+\]:/gm, source),
+    equations: displayEquations + inlineEquations,
+    footnotes: count(/^\s*\[\^[^\]]+\]:/gm, withoutFences),
     /* Distinct keys CITED, not defined: the `(?!:)` is what tells a call from
        an entry, and a defined-but-uncited work is not a citation. */
-    citations: new Set([...source.matchAll(/\[@([^\]\s,]+)(?:,[^\]]*)?\](?!:)/g)].map((m) => m[1]))
-      .size,
+    citations: new Set(
+      [...withoutFences.matchAll(/\[@([^\]\s,]+)(?:,[^\]]*)?\](?!:)/g)].map((m) => m[1]),
+    ).size,
     readingMinutes: words ? Math.max(1, Math.ceil(words / 200)) : 0,
   };
 }

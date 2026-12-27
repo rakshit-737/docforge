@@ -163,14 +163,76 @@ export function searchSymbols(query: string): MathSymbol[] {
     .map((x) => x.s);
 }
 
-/** Is the offset inside maths? Counts unescaped `$` before it: display `$$`
-    counts as one opening either way, so an odd count means "inside". */
+/** Is the offset inside maths? Counts unescaped `$` outside fenced code
+    blocks and inline code spans: display `$$` counts as one opening either
+    way, so an odd count means "inside". */
 export function insideMath(source: string, pos: number): boolean {
   const before = source.slice(0, pos);
-  const dollars = before.replace(/\\\$/g, "").match(/\$\$|\$/g) ?? [];
   let open = false;
-  for (const d of dollars) open = d === "$$" ? !open : !open;
-  return open;
+  let fence: { char: string; len: number } | null = null;
+  let codeTicks = 0;
+  let lineStart = true;
+
+  for (let i = 0; i < before.length; ) {
+    if (lineStart) {
+      const nl = before.indexOf("\n", i);
+      const lineEnd = nl === -1 ? before.length : nl;
+      const line = before.slice(i, lineEnd);
+      const fm = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (fm) {
+        const mark = fm[1] ?? "";
+        if (!fence && codeTicks === 0) {
+          fence = { char: mark[0] ?? "`", len: mark.length };
+          i = nl === -1 ? before.length : nl + 1;
+          lineStart = true;
+          continue;
+        }
+        if (
+          fence &&
+          mark[0] === fence.char &&
+          mark.length >= fence.len &&
+          /^\s*$/.test(line.slice(fm[0].length))
+        ) {
+          fence = null;
+          i = nl === -1 ? before.length : nl + 1;
+          lineStart = true;
+          continue;
+        }
+      }
+      if (fence) {
+        i = nl === -1 ? before.length : nl + 1;
+        lineStart = true;
+        continue;
+      }
+      lineStart = false;
+    }
+
+    const ch = before[i];
+    if (ch === "\n") {
+      i++;
+      lineStart = true;
+      continue;
+    }
+    if (ch === "\\" && codeTicks === 0) {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 1;
+      while (before[i + run] === "`") run++;
+      if (codeTicks === 0) codeTicks = run;
+      else if (codeTicks === run) codeTicks = 0;
+      i += run;
+      continue;
+    }
+    if (codeTicks === 0 && ch === "$") {
+      open = !open;
+      i += before[i + 1] === "$" ? 2 : 1;
+      continue;
+    }
+    i++;
+  }
+  return !fence && codeTicks === 0 && open;
 }
 
 export interface Insertion {
