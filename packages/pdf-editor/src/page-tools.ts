@@ -54,6 +54,16 @@ const load = (lib: PageToolsLib, bytes: ArrayBuffer | Uint8Array): Promise<PdfDo
 const asDegrees = (lib: PageToolsLib, angle: number): unknown =>
   lib.degrees ? lib.degrees(angle) : { type: "degrees", angle };
 
+async function copyOrder(lib: PageToolsLib, src: PdfDoc, order: number[]): Promise<Uint8Array> {
+  const count = src.getPageCount();
+  const wanted = order.filter((i) => Number.isInteger(i) && i >= 0 && i < count);
+  if (wanted.length === 0) throw new Error("A PDF needs at least one page");
+  const out = await lib.PDFDocument.create();
+  const copied = await out.copyPages(src, wanted);
+  for (const page of copied) out.addPage(page);
+  return out.save();
+}
+
 /** A page order given as 0-based indices — every kept page, in the order it
     should end up. Pages left out are dropped, so delete and reorder are the
     same operation seen from two sides. */
@@ -63,13 +73,7 @@ export async function reorderPages(
   order: number[],
 ): Promise<Uint8Array> {
   const src = await load(lib, bytes);
-  const count = src.getPageCount();
-  const wanted = order.filter((i) => Number.isInteger(i) && i >= 0 && i < count);
-  if (wanted.length === 0) throw new Error("A PDF needs at least one page");
-  const out = await lib.PDFDocument.create();
-  const copied = await out.copyPages(src, wanted);
-  for (const page of copied) out.addPage(page);
-  return out.save();
+  return copyOrder(lib, src, order);
 }
 
 /** Drop pages by 0-based index. */
@@ -83,7 +87,7 @@ export async function deletePages(
   const keep: number[] = [];
   for (let i = 0; i < src.getPageCount(); i++) if (!drop.has(i)) keep.push(i);
   if (keep.length === 0) throw new Error("That would delete every page");
-  return reorderPages(lib, bytes, keep);
+  return copyOrder(lib, src, keep);
 }
 
 /** Turn pages by a multiple of 90°, relative to how they stand now. */
@@ -157,10 +161,11 @@ export async function splitPdf(
   bytes: ArrayBuffer | Uint8Array,
   ranges: number[][],
 ): Promise<Uint8Array[]> {
+  const src = await load(lib, bytes);
   const out: Uint8Array[] = [];
   for (const range of ranges) {
     if (!range.length) continue;
-    out.push(await reorderPages(lib, bytes, range));
+    out.push(await copyOrder(lib, src, range));
   }
   if (out.length === 0) throw new Error("No pages in that range");
   return out;
@@ -190,7 +195,7 @@ export async function stampPageNumbers(
   const skip = new Set(opts.skip ?? []);
   const size = opts.size ?? 10;
   const format = opts.format ?? "{n}";
-  const numbered = pages.length - skip.size;
+  const numbered = pages.filter((_, i) => !skip.has(i)).length;
   let n = opts.start ?? 1;
   pages.forEach((page, i) => {
     if (skip.has(i)) return;

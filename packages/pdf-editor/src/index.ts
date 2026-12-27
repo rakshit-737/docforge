@@ -373,6 +373,25 @@ function nextPageToPaint(): number | null {
   return null;
 }
 
+function pruneOffscreenCanvases(): void {
+  if (pages.length <= 8 || visiblePages.size === 0) return;
+  let minVis = pages.length;
+  let maxVis = -1;
+  for (const idx of visiblePages) {
+    if (idx < minVis) minVis = idx;
+    if (idx > maxVis) maxVis = idx;
+  }
+  for (let i = 0; i < pages.length; i++) {
+    if (i >= minVis - 6 && i <= maxVis + 6) continue;
+    const p = pages[i];
+    if (!p || p.renderTask || !p.canvas || p.canvas.width === 0) continue;
+    p.canvas.width = 0;
+    p.canvas.height = 0;
+    p.renderedZoom = 0;
+    delete p.canvas.dataset.rendered;
+  }
+}
+
 function pumpPaints(): void {
   if (paintPumpRunning || !opened) return;
   paintPumpRunning = true;
@@ -393,7 +412,10 @@ function pumpPaints(): void {
         });
       active.add(job);
     }
-    if (active.size === 0) paintPumpRunning = false;
+    if (active.size === 0) {
+      paintPumpRunning = false;
+      pruneOffscreenCanvases();
+    }
   };
   step();
 }
@@ -863,9 +885,10 @@ function onKey(e: KeyboardEvent): void {
   const a = document.activeElement as HTMLElement | null;
   if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
   if (e.key === "Escape") {
-    if (a && a.isContentEditable) a.blur();
+    if (a?.isContentEditable) a.blur();
     deselect();
   } else if ((e.key === "Delete" || e.key === "Backspace") && sel) {
+    if (a?.isContentEditable) return;
     const el = nodeOf.get(sel);
     if (sel.type === "text" && el && (a === el || el.contains(a))) return; // typing, not deleting the box
     e.preventDefault();
@@ -1044,7 +1067,11 @@ function bindOnce(): void {
 function setTool(t: string): void {
   tool = t;
   if (!els) return;
-  for (const b of els.tools) b.classList.toggle("on", b.dataset.tool === t);
+  for (const b of els.tools) {
+    const on = b.dataset.tool === t;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  }
 }
 
 /* ---------- open / close ---------- */
@@ -1061,6 +1088,7 @@ async function open(buf: ArrayBuffer, fname?: string): Promise<void> {
   // @docforge/importers, its ambient `var PdfImport` wins declaration order
   // and the return type would otherwise resolve against the wrong interface.
   const pdfjs = (await PdfImport.ensureLib()) as unknown as PdfJsLib;
+  if (gen !== g) return; // closed or replaced while loading pdf.js
   // fontExtraProperties keeps each font's ToUnicode map on the main thread —
   // that map, inverted, is what lets a rewritten line keep the ORIGINAL font.
   task = pdfjs.getDocument({
@@ -1098,7 +1126,25 @@ async function open(buf: ArrayBuffer, fname?: string): Promise<void> {
     // el/canvas/layer are attached in the DOM-building loop just below.
     pages.push({ pg, w: vp.width, h: vp.height, renderTask: null, renderedZoom: 0 } as PageState);
   }
-  if (!els?.deck || !els.scroll) return;
+  if (!els?.deck || !els.scroll) {
+    const t = task;
+    const d = doc;
+    task = null;
+    doc = null;
+    pages = [];
+    if (t) {
+      try {
+        await t.destroy();
+      } catch {
+        try {
+          await d?.destroy();
+        } catch {
+          /* already torn down */
+        }
+      }
+    }
+    return;
+  }
   els.deck.innerHTML = "";
   visiblePages.clear();
   // Compute opening zoom BEFORE creating/observing page boxes so every page
@@ -1387,11 +1433,13 @@ async function exportPdf(): Promise<{ blob: Blob; name: string }> {
           }
         }
       }
+      const pad = Math.max(0, -c.dy);
+      const coverH = Math.max(c.h, lines.length * ed.size * 1.25 + pad * 2);
       page.drawRectangle({
         x: ed.x + c.dx,
-        y: H - (ed.y + c.dy) - Math.max(c.h, lines.length * ed.size * 1.25),
+        y: H - (ed.y + c.dy) - coverH,
         width: Math.max(c.w, needW + 3),
-        height: Math.max(c.h, lines.length * ed.size * 1.25 + (ed.y - (ed.y + c.dy)) * 2),
+        height: coverH,
         color: rgb(1, 1, 1),
       });
     }
