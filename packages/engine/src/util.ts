@@ -21,7 +21,10 @@ export const esc = (s: unknown) =>
 export const cssStr = (s: unknown) =>
   String(s ?? "")
     .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"');
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\d ")
+    .replace(/\n/g, "\\a ")
+    .replace(/</g, "\\3c ");
 
 export const slugify = (t: string) =>
   t

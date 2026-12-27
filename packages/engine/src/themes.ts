@@ -36,19 +36,21 @@ export function mix(hex: string, other: string, k: number) {
     b = hexRgb(other);
   return rgbHex(...(a.map((v, i) => v + (b[i] - v) * k) as [number, number, number]));
 }
+const SAFE_HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 export function tints(accent: string): Tints {
+  const safe = SAFE_HEX.test(accent) ? accent : "#2563eb";
   return {
-    a50: mix(accent, "#ffffff", 0.955),
-    a75: mix(accent, "#ffffff", 0.93),
-    a100: mix(accent, "#ffffff", 0.88),
-    a200: mix(accent, "#ffffff", 0.74),
-    a300: mix(accent, "#ffffff", 0.55),
-    a400: mix(accent, "#ffffff", 0.32),
-    a500: accent,
-    a600: mix(accent, "#000000", 0.12),
-    a700: mix(accent, "#000000", 0.26),
-    a800: mix(accent, "#000000", 0.4),
-    a900: mix(accent, "#000000", 0.55),
+    a50: mix(safe, "#ffffff", 0.955),
+    a75: mix(safe, "#ffffff", 0.93),
+    a100: mix(safe, "#ffffff", 0.88),
+    a200: mix(safe, "#ffffff", 0.74),
+    a300: mix(safe, "#ffffff", 0.55),
+    a400: mix(safe, "#ffffff", 0.32),
+    a500: safe,
+    a600: mix(safe, "#000000", 0.12),
+    a700: mix(safe, "#000000", 0.26),
+    a800: mix(safe, "#000000", 0.4),
+    a900: mix(safe, "#000000", 0.55),
   };
 }
 
@@ -183,16 +185,16 @@ export function unregisterUserFaces(keys?: string[]): void {
 }
 
 export const faceStack = (key: unknown): string | null => {
-  if (FACES[key as string])
-    return `"${FACES[key as string].name}", ${FACES[key as string].kind === "serif" ? "Georgia, serif" : "Arial, sans-serif"}`;
+  if (typeof key === "string" && Object.hasOwn(FACES, key))
+    return `"${FACES[key].name}", ${FACES[key].kind === "serif" ? "Georgia, serif" : "Arial, sans-serif"}`;
   if (typeof key === "string" && key.startsWith("sys:")) return sysStack(key.slice(4));
   return null;
 };
 /* The .docx writes fonts by name; embedded faces map to their real family,
    `sys:` keys pass the system family name straight through. */
 export const faceName = (key: unknown): string | null =>
-  FACES[key as string]
-    ? FACES[key as string].name
+  typeof key === "string" && Object.hasOwn(FACES, key)
+    ? FACES[key].name
     : typeof key === "string" && key.startsWith("sys:")
       ? key.slice(4)
       : null;
@@ -218,8 +220,10 @@ export function fontFaceCss(): string {
       const b64 = data[`${fam.stem}-${CUT_FILE[cut]}`];
       if (!b64) continue;
       const s = CUT_STYLE[cut];
+      const safeName = fam.name.replace(/["'{};\\<>/\r\n]/g, "").trim();
+      if (!safeName) continue;
       css +=
-        `@font-face{font-family:"${fam.name}";font-style:${s.style};font-weight:${s.weight};` +
+        `@font-face{font-family:"${safeName}";font-style:${s.style};font-weight:${s.weight};` +
         `font-display:block;src:url(data:font/ttf;base64,${b64}) format("truetype")}\n`;
     }
   }
@@ -455,7 +459,7 @@ export function sysStack(name: unknown): string {
   // A typed family name lands inside generated CSS — strip anything that could
   // terminate the declaration, not just quotes.
   const clean = String(name || "")
-    .replace(/["'{};\\]/g, "")
+    .replace(/["'{};\\<>/\r\n]/g, "")
     .trim();
   if (!clean) return GENERIC.sans;
   if (EMBEDDED.some((f) => f.name === clean)) {
@@ -572,12 +576,19 @@ export function imageMetrics(dataUrl: unknown): { w: number; h: number } | null 
       return { w: v.getUint16(6, true), h: v.getUint16(8, true) };
     if (type === "jpeg" || type === "jpg") {
       let i = 2;
-      while (i + 9 < bytes.length) {
+      while (i + 3 < bytes.length) {
         if (bytes[i] !== 0xff) {
           i++;
           continue;
         }
+        // Skip 0xFF fill bytes before the marker byte.
+        while (i + 1 < bytes.length && bytes[i + 1] === 0xff) i++;
         const marker = bytes[i + 1] ?? 0;
+        // Standalone markers (TEM, RST0-RST7, SOI, EOI) carry no length field.
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+          i += 2;
+          continue;
+        }
         // SOF0–SOF15 carry the frame size; DHT (c4), DAC (c8) and DNL (cc) do not.
         if (
           marker >= 0xc0 &&
@@ -585,9 +596,13 @@ export function imageMetrics(dataUrl: unknown): { w: number; h: number } | null 
           marker !== 0xc4 &&
           marker !== 0xc8 &&
           marker !== 0xcc
-        )
+        ) {
+          if (i + 9 >= bytes.length) return null;
           return { w: v.getUint16(i + 7), h: v.getUint16(i + 5) };
-        i += 2 + v.getUint16(i + 2);
+        }
+        const segLen = v.getUint16(i + 2);
+        if (segLen < 2) return null;
+        i += 2 + segLen;
       }
     }
   } catch {
@@ -694,10 +709,15 @@ export function dynamicCss(settings: Settings): string {
      uses, so it sits between the running head's two ends on every page —
      which is where Word puts a letterhead too. Unset, not a byte is emitted. */
   const letterhead = typeof settings.letterhead === "string" ? settings.letterhead.trim() : "";
+  const safeLetterhead = /^data:image\/(?:png|jpe?g|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(
+    letterhead,
+  )
+    ? letterhead.replace(/\s+/g, "")
+    : "";
   const lhMm = Math.max(6, Math.min(30, parseFloat(settings.letterheadSize as string) || 14));
   /* A logo whose own header cannot be read is not printed at all — in either
      format. A stretched letterhead is worse than none. */
-  const lhSize = imageMetrics(letterhead);
+  const lhSize = safeLetterhead ? imageMetrics(safeLetterhead) : null;
   if (lhSize) {
     /* The logo is wrapped in an SVG that declares its printed size in
        millimetres, rather than being sized by a CSS rule: a margin box's
@@ -709,7 +729,7 @@ export function dynamicCss(settings: Settings): string {
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" width="${lhWmm}mm" height="${lhMm}mm" ` +
       `viewBox="0 0 ${lhSize.w} ${lhSize.h}">` +
-      `<image href="${letterhead}" x="0" y="0" width="${lhSize.w}" height="${lhSize.h}"/></svg>`;
+      `<image href="${safeLetterhead}" x="0" y="0" width="${lhSize.w}" height="${lhSize.h}"/></svg>`;
     css += `
   @top-center { content: url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}"); margin-bottom: 4mm; }`;
   }

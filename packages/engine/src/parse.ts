@@ -239,8 +239,10 @@ export function parseOpts(str: string | undefined): {
     .filter(Boolean)
     .forEach((part) => {
       const kv = part.match(/^([a-z]+):(.+)$/i);
-      if (part.startsWith("#")) o.id = part.slice(1);
-      else if (kv && /^(img|w|width)$/i.test(kv[1]))
+      if (part.startsWith("#")) {
+        const candidate = part.slice(1);
+        if (/^[A-Za-z][\w:.-]*$/.test(candidate)) o.id = candidate;
+      } else if (kv && /^(img|w|width)$/i.test(kv[1]))
         o[(kv[1].toLowerCase() === "width" ? "w" : kv[1].toLowerCase()) as "img" | "w"] =
           kv[2].trim();
       else if (/^noborder$/i.test(part)) o.noborder = true;
@@ -450,7 +452,7 @@ export function preprocess(
     if (line.includes("[^")) {
       line = outsideCode(line, (seg) =>
         seg.replace(/\[\^([^\]\s]+)\]/g, (m, id) =>
-          notes[id] == null
+          !Object.hasOwn(notes, id) || notes[id] == null
             ? m
             : `<span class="footnote" data-fn="${esc(id)}">${marked.parseInline(notes[id], mdOpts(settings))}</span>`,
         ),
