@@ -101,16 +101,28 @@ export function htmlToMd(html: string): string {
         [...ch.children].forEach((li, i) => {
           if (li.tagName.toLowerCase() !== "li") return;
           const mark = t === "ol" ? `${i + 1}. ` : "- ";
-          const sub = li.querySelector("ul,ol");
-          const own = inline(li).trim();
-          out += "  ".repeat(depth) + mark + own + "\n";
-          if (sub) out += block(li, depth + 1).replace(/^(?!\s*$)/gm, "");
+          const subs: Element[] = [];
+          let own = "";
+          for (const child of li.childNodes) {
+            if (child.nodeType === 1 && /^(ul|ol)$/i.test((child as Element).tagName)) {
+              subs.push(child as Element);
+            } else {
+              own += child.nodeType === 3 ? (child.textContent ?? "") : inline(child);
+            }
+          }
+          out += "  ".repeat(depth) + mark + own.replace(/\s+/g, " ").trim() + "\n";
+          for (const sub of subs) {
+            const subMd = block(sub, depth + 1);
+            out += subMd;
+          }
         });
         if (!depth) out += "\n";
       } else if (t === "table") {
-        const rows = [...ch.querySelectorAll("tr")].map((tr) =>
-          [...tr.children].map((td) => cell(inline(td))),
-        );
+        const rows = [
+          ...ch.querySelectorAll(
+            ":scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr, :scope > tr",
+          ),
+        ].map((tr) => [...tr.children].map((td) => cell(inline(td))));
         if (rows.length) {
           out += "| " + rows[0].join(" | ") + " |\n";
           out += "| " + rows[0].map(() => "---").join(" | ") + " |\n";

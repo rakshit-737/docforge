@@ -236,8 +236,13 @@ export async function saveDocumentFile(doc: ProjectDoc): Promise<SaveOutcome> {
   if (target) {
     const w = await writable(target.handle);
     if (w) {
-      await w.write(target.kind === "project" ? serializeProject(doc) : doc.source);
-      await w.close();
+      try {
+        await w.write(target.kind === "project" ? serializeProject(doc) : doc.source);
+        await w.close();
+      } catch (err) {
+        await (w as { abort?: () => Promise<void> }).abort?.().catch(() => undefined);
+        throw err;
+      }
       return { how: "in-place", name: target.name };
     }
     /* Permission withdrawn (a reload drops it) — fall through to the picker
@@ -258,8 +263,13 @@ export async function saveDocumentFile(doc: ProjectDoc): Promise<SaveOutcome> {
         types: [{ description: "DocForge project", accept: { "application/json": [".json"] } }],
       });
       const w = await handle.createWritable();
-      await w.write(json);
-      await w.close();
+      try {
+        await w.write(json);
+        await w.close();
+      } catch (err) {
+        await (w as { abort?: () => Promise<void> }).abort?.().catch(() => undefined);
+        throw err;
+      }
       target = { handle, kind: "project", name: handle.name || name };
       return { how: "saved", name: target.name };
     } catch (e) {

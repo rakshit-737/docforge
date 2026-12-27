@@ -206,19 +206,19 @@ function libraryResult(text: string, name: string, BibImport: BibApi): ImportRes
     image / shows the error. */
 export async function importFile(f: File): Promise<ImportResult> {
   const ext = ((f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || "").toLowerCase();
-  if (ext === "json") {
-    /* Zotero calls its export "CSL JSON" and gives it the same extension a
-       DocForge project uses — so the CONTENT decides, not the name. */
-    const text = await f.text();
-    const { BibImport } = await importers();
-    if (BibImport.looksLikeCslJson(text)) return libraryResult(text, f.name, BibImport);
-    return { project: true };
-  }
   if (ext === "doc") return { error: "Old binary .doc — open it in Word and save as .docx first" };
   // An image picked through Open becomes an attached figure, same as dropping it.
   if (/^image\//.test(f.type)) return { image: f };
-  if (!IMPORT_EXTS.includes(ext)) return { error: "Can't import that file type" };
+  if (ext !== "json" && !IMPORT_EXTS.includes(ext)) return { error: "Can't import that file type" };
   try {
+    if (ext === "json") {
+      /* Zotero calls its export "CSL JSON" and gives it the same extension a
+         DocForge project uses — so the CONTENT decides, not the name. */
+      const text = await f.text();
+      const { BibImport } = await importers();
+      if (BibImport.looksLikeCslJson(text)) return libraryResult(text, f.name, BibImport);
+      return { project: true };
+    }
     if (ext === "docx") return await importDocxFile(f);
     if (ext === "pdf") return await importPdfFile(f);
     if (ext === "html" || ext === "htm") return { source: htmlToMd(await f.text()) || "" };

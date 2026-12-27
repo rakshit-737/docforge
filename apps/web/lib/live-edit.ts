@@ -179,15 +179,23 @@ function elMd(ch: HTMLElement): string {
       return wrap("~");
     case "SUP":
       return wrap("^");
-    case "CODE":
-      return `\`${ch.textContent}\``;
+    case "CODE": {
+      const code = ch.textContent ?? "";
+      let maxRun = 0;
+      for (const m of code.matchAll(/`+/g)) if (m[0].length > maxRun) maxRun = m[0].length;
+      const tick = "`".repeat(maxRun + 1);
+      const pad = code.startsWith("`") || code.endsWith("`") ? " " : "";
+      return `${tick}${pad}${code}${pad}${tick}`;
+    }
     case "MARK": {
       const hl = d.hl;
       return hl && hl !== "yellow" ? wrap(`=={${hl}}`, "==") : wrap("==");
     }
     case "A": {
-      const href = ch.getAttribute("href") || "";
-      return href && !href.startsWith("#") ? `[${inner()}](${href})` : inner();
+      const href = (ch.getAttribute("href") || "").trim();
+      const safeHref =
+        href && !href.startsWith("#") && /^(https?:|mailto:|\/)/i.test(href) ? href : "";
+      return safeHref ? `[${inner()}](${safeHref})` : inner();
     }
     case "IMG":
       return `![${(ch as HTMLImageElement).alt || ""}](${ch.getAttribute("src") || ""})`;
@@ -311,7 +319,11 @@ function blockMd(el: HTMLElement): string {
   if (el.tagName === "PRE") {
     const code = (el.querySelector("code") as HTMLElement | null) || el;
     const lang = ((code.className || "").match(/language-([\w+-]+)/) || [])[1] || "";
-    return `\`\`\`${lang}\n${(code.textContent || "").replace(/\n$/, "")}\n\`\`\``;
+    const body = (code.textContent || "").replace(/\n$/, "");
+    let maxRun = 2;
+    for (const m of body.matchAll(/`+/g)) if (m[0].length > maxRun) maxRun = m[0].length;
+    const fence = "`".repeat(maxRun + 1);
+    return `${fence}${lang}\n${body}\n${fence}`;
   }
   if (el.tagName === "UL" || el.tagName === "OL") return listMd(el, 0);
   if (el.tagName === "TABLE") return tableMd(el);
@@ -341,9 +353,14 @@ function serializeLogical(frags: HTMLElement[]): string {
     if (!frag) continue;
     // continuation fragments carry cloned attributes — drop their duplicate
     // caption line and separator row before stitching
-    let bLines = blockMd(frag)
-      .split("\n")
-      .filter((l) => !/^\|\s*:?-{3}/.test(l) && !/^\[table:/.test(l));
+    let bLines = blockMd(frag).split("\n");
+    if (tag === "TABLE") {
+      // Continuation fragments repeat [table: ...], header, and separator row.
+      if (bLines[0]?.startsWith("[table:")) bLines.shift();
+      if (bLines.length >= 2 && /^\|\s*:?-{3}/.test(bLines[1] ?? "")) {
+        bLines.splice(1, 1);
+      }
+    }
     const contFirst = frag.firstElementChild?.hasAttribute("data-split-from");
     if (contFirst && lines.length && bLines.length && tag !== "TABLE") {
       const b0 = (bLines[0] ?? "").replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/^>\s?/, "");
@@ -506,7 +523,7 @@ export class LiveEdit {
       range.insertNode(node);
     }
     if (!node.textContent) {
-      node.remove();
+      node.replaceWith(...node.childNodes);
       return false;
     }
 

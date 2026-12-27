@@ -14,6 +14,7 @@
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { Attachment } from "@docforge/engine";
+import { flushActiveLiveEdit } from "./live-edit";
 import { useDocStore } from "./store";
 
 /* Mirror of packages/engine/src/parse.ts RE_SHOT (copied rather than runtime-
@@ -159,8 +160,10 @@ export function pruneUnusedAttachments(
 
 /** Attach/replace the image on screenshot placeholder `idx` from the preview. */
 export async function attachShotImage(idx: number, file: File): Promise<string> {
+  flushActiveLiveEdit();
   const att = await downscale(file);
   const key = newKey();
+  flushActiveLiveEdit();
   useDocStore.setState((s) => {
     const { source } = rewriteShotSource(s.source, idx, key);
     const nextAtts = pruneUnusedAttachments(source, { ...s.attachments, [key]: att });
@@ -176,6 +179,7 @@ export async function attachShotImage(idx: number, file: File): Promise<string> 
 
 /** Detach any image from screenshot placeholder `idx` while keeping the figure box. */
 export function removeShotImage(idx: number): void {
+  flushActiveLiveEdit();
   useDocStore.setState((s) => {
     const { source } = rewriteShotSource(s.source, idx, null);
     if (source === s.source) return s;
