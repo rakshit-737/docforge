@@ -90,10 +90,12 @@ describe("kindOf / stemFor", () => {
     expect(kindOf("Futura")).toBe("sans");
   });
 
-  it("builds a key-safe stem — the __FONT_DATA__ key is `<stem>-<Cut>`", () => {
-    expect(stemFor("EB Garamond")).toBe("UserEBGaramond");
-    expect(stemFor("Weird-Name 2.0")).toBe("UserWeirdName20");
-    expect(stemFor("!!!")).toBe("UserUserFont");
+  it("builds a key-safe, collision-free stem — the __FONT_DATA__ key is `<stem>-<Cut>`", () => {
+    expect(stemFor("EB Garamond")).toMatch(/^UserEBGaramond_[a-z0-9]+$/);
+    expect(stemFor("Weird-Name 2.0")).toMatch(/^UserWeirdName20_[a-z0-9]+$/);
+    expect(stemFor("Acme Font")).not.toBe(stemFor("Acme-Font"));
+    expect(stemFor("!!!")).not.toBe(stemFor("???"));
+    expect(stemFor("!!!")).toMatch(/^UserUserFont_[a-z0-9]+$/);
     expect(stemFor("x".repeat(80)).length).toBeLessThanOrEqual(44);
   });
 });
