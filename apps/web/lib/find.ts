@@ -256,6 +256,7 @@ export function closeFindOnView(view: EditorView): void {
   } catch {
     /* view already destroyed — nothing to restore */
   }
+  cachedReadoutKey = null;
   useFindStore.getState().setReadout("");
 }
 

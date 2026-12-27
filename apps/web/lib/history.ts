@@ -22,11 +22,13 @@ import { type SourceSplice, useDocStore } from "./store";
 
 const GROUP_MS = 900;
 const CAP = 150;
+const MAX_TOTAL_CHARS = 8_000_000;
 
 interface HistoryStack {
   stack: string[];
   idx: number;
   t: number;
+  chars: number;
 }
 
 /** Minimal single-range splice converting `before` into `after`. */
@@ -55,14 +57,44 @@ export function diffSplice(before: string, after: string): SourceSplice {
 
 class DocHistory {
   private stacks = new Map<string, HistoryStack>();
+  private totalChars = 0;
+
+  private touch(docId: string, entry: HistoryStack): void {
+    // Map preserves insertion order; re-insert to keep most-recently-used at the tail.
+    this.stacks.delete(docId);
+    this.stacks.set(docId, entry);
+  }
 
   private stackFor(docId: string): HistoryStack {
     let entry = this.stacks.get(docId);
     if (!entry) {
-      entry = { stack: [], idx: -1, t: 0 };
-      this.stacks.set(docId, entry);
+      entry = { stack: [], idx: -1, t: 0, chars: 0 };
     }
+    this.touch(docId, entry);
     return entry;
+  }
+
+  private evict(activeId: string): void {
+    while (this.totalChars > MAX_TOTAL_CHARS) {
+      let dropped = false;
+      for (const [id, entry] of this.stacks) {
+        if (id === activeId) continue;
+        this.totalChars -= entry.chars;
+        this.stacks.delete(id);
+        dropped = true;
+        break;
+      }
+      if (!dropped) {
+        const active = this.stacks.get(activeId);
+        if (!active || active.stack.length <= 1) break;
+        const removed = active.stack.shift();
+        if (removed !== undefined) {
+          active.chars -= removed.length;
+          this.totalChars -= removed.length;
+          active.idx = Math.max(0, active.idx - 1);
+        }
+      }
+    }
   }
 
   /** Record a source snapshot for the given (or currently active) document. */
@@ -71,29 +103,54 @@ class DocHistory {
     if (entry.idx >= 0 && entry.stack[entry.idx] === source) return;
     const now = Date.now();
     if (entry.idx >= 0 && now - entry.t < GROUP_MS) {
+      const prevLen = entry.stack[entry.idx]?.length ?? 0;
       entry.stack[entry.idx] = source; // amend the open entry
+      const delta = source.length - prevLen;
+      entry.chars += delta;
+      this.totalChars += delta;
     } else {
-      entry.stack.length = ++entry.idx; // truncate any redo tail
+      const nextIdx = ++entry.idx;
+      for (let i = nextIdx; i < entry.stack.length; i++) {
+        const len = entry.stack[i]?.length ?? 0;
+        entry.chars -= len;
+        this.totalChars -= len;
+      }
+      entry.stack.length = nextIdx; // truncate any redo tail
       entry.stack.push(source);
+      entry.chars += source.length;
+      this.totalChars += source.length;
       if (entry.stack.length > CAP) {
-        entry.stack.shift();
+        const removed = entry.stack.shift();
+        if (removed !== undefined) {
+          entry.chars -= removed.length;
+          this.totalChars -= removed.length;
+        }
         entry.idx--;
       }
     }
     entry.t = now;
+    this.evict(docId);
   }
 
   /** Reset a document's history stack cleanly to a freshly loaded base snapshot. */
   reset(source: string, docId = activeDocId()): void {
-    this.stacks.set(docId, { stack: [source], idx: 0, t: 0 });
+    const prev = this.stacks.get(docId);
+    if (prev) this.totalChars -= prev.chars;
+    const entry: HistoryStack = { stack: [source], idx: 0, t: 0, chars: source.length };
+    this.totalChars += entry.chars;
+    this.touch(docId, entry);
+    this.evict(docId);
   }
 
   clear(docId: string): void {
+    const prev = this.stacks.get(docId);
+    if (prev) this.totalChars -= prev.chars;
     this.stacks.delete(docId);
   }
 
   clearAll(): void {
     this.stacks.clear();
+    this.totalChars = 0;
   }
 
   private apply(src: string): void {

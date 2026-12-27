@@ -128,6 +128,20 @@ describe("diffLines", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.text).toContain("4100 lines");
   });
+
+  it("caps large differing cores while still diffing small edits in long documents", () => {
+    const longA = Array.from({ length: 2000 }, (_, i) => `line ${i}`).join("\n");
+    const longB = longA.replace("line 1000", "line 1000 edited");
+    const rows = diffLines(longA, longB);
+    expect(rows.filter((r) => r.type === "del").map((r) => r.text)).toEqual(["line 1000"]);
+    expect(rows.filter((r) => r.type === "add").map((r) => r.text)).toEqual(["line 1000 edited"]);
+
+    const difA = Array.from({ length: 1200 }, (_, i) => `a ${i}`).join("\n");
+    const difB = Array.from({ length: 1200 }, (_, i) => `b ${i}`).join("\n");
+    const capped = diffLines(difA, difB);
+    expect(capped).toHaveLength(2);
+    expect(capped[0]?.text).toContain("1200 lines");
+  });
 });
 
 describe("condense", () => {

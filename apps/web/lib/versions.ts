@@ -91,45 +91,67 @@ export function diffLines(a: string, b: string): DiffRow[] {
   const A = a.split("\n");
   const B = b.split("\n");
   /* LCS table over lines. The corpus here is one document, so the O(n·m)
-     table is fine; a runaway pair is cut off rather than freezing the desk. */
+     table is fine; trim shared edges first and cut off any runaway pair
+     before allocating rather than freezing the desk. */
   const LIMIT = 4000;
-  if (A.length > LIMIT || B.length > LIMIT) {
-    return [
-      { type: "del", text: `${A.length} lines in the snapshot` },
-      { type: "add", text: `${B.length} lines in the document now` },
-    ];
+  const MAX_CELLS = 1_000_000;
+  const fallback = (): DiffRow[] => [
+    { type: "del", text: `${A.length} lines in the snapshot` },
+    { type: "add", text: `${B.length} lines in the document now` },
+  ];
+  if (A.length > LIMIT || B.length > LIMIT) return fallback();
+
+  let prefix = 0;
+  const minLen = Math.min(A.length, B.length);
+  while (prefix < minLen && A[prefix] === B[prefix]) prefix++;
+  let endA = A.length;
+  let endB = B.length;
+  while (endA > prefix && endB > prefix && A[endA - 1] === B[endB - 1]) {
+    endA--;
+    endB--;
   }
-  const n = A.length;
-  const m = B.length;
-  /* One flat Int32Array rather than an array of arrays: the same table, a
-     third of the allocations, and no index that needs asserting away. */
-  const W = m + 1;
-  const table = new Int32Array((n + 1) * W);
-  const lcs = (i: number, j: number): number => table[i * W + j] ?? 0;
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      table[i * W + j] =
-        A[i] === B[j] ? lcs(i + 1, j + 1) + 1 : Math.max(lcs(i + 1, j), lcs(i, j + 1));
-    }
-  }
+  const n = endA - prefix;
+  const m = endB - prefix;
+  if (n * m > MAX_CELLS) return fallback();
+
   const out: DiffRow[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (A[i] === B[j]) {
-      out.push({ type: "same", text: A[i] ?? "" });
-      i++;
-      j++;
-    } else if (lcs(i + 1, j) >= lcs(i, j + 1)) {
-      out.push({ type: "del", text: A[i] ?? "" });
-      i++;
-    } else {
-      out.push({ type: "add", text: B[j] ?? "" });
-      j++;
+  for (let p = 0; p < prefix; p++) out.push({ type: "same", text: A[p] ?? "" });
+  if (n === 0) {
+    for (let j = prefix; j < endB; j++) out.push({ type: "add", text: B[j] ?? "" });
+  } else if (m === 0) {
+    for (let i = prefix; i < endA; i++) out.push({ type: "del", text: A[i] ?? "" });
+  } else {
+    /* One flat Int32Array rather than an array of arrays: the same table, a
+       third of the allocations, and no index that needs asserting away. */
+    const W = m + 1;
+    const table = new Int32Array((n + 1) * W);
+    const lcs = (i: number, j: number): number => table[i * W + j] ?? 0;
+    for (let i = n - 1; i >= 0; i--) {
+      const aLine = A[prefix + i];
+      for (let j = m - 1; j >= 0; j--) {
+        table[i * W + j] =
+          aLine === B[prefix + j] ? lcs(i + 1, j + 1) + 1 : Math.max(lcs(i + 1, j), lcs(i, j + 1));
+      }
     }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (A[prefix + i] === B[prefix + j]) {
+        out.push({ type: "same", text: A[prefix + i] ?? "" });
+        i++;
+        j++;
+      } else if (lcs(i + 1, j) >= lcs(i, j + 1)) {
+        out.push({ type: "del", text: A[prefix + i] ?? "" });
+        i++;
+      } else {
+        out.push({ type: "add", text: B[prefix + j] ?? "" });
+        j++;
+      }
+    }
+    while (i < n) out.push({ type: "del", text: A[prefix + i++] ?? "" });
+    while (j < m) out.push({ type: "add", text: B[prefix + j++] ?? "" });
   }
-  while (i < n) out.push({ type: "del", text: A[i++] ?? "" });
-  while (j < m) out.push({ type: "add", text: B[j++] ?? "" });
+  for (let s = endA; s < A.length; s++) out.push({ type: "same", text: A[s] ?? "" });
   return out;
 }
 
@@ -170,8 +192,11 @@ const newId = () => `v${Date.now().toString(36)}${Math.random().toString(36).sli
 
 export async function listVersions(docId = DOC_ID()): Promise<Version[]> {
   try {
-    const all = await (await docforgeDB()).getAll("versions");
-    return all.filter((v) => v.docId === docId).sort((a, b) => b.at - a.at);
+    const db = await docforgeDB();
+    const rows = db.objectStoreNames.contains("versions")
+      ? await db.getAllFromIndex("versions", "by-doc", docId)
+      : [];
+    return rows.sort((a, b) => b.at - a.at);
   } catch {
     return [];
   }
@@ -230,10 +255,20 @@ export async function clearVersions(docId = DOC_ID()): Promise<void> {
 export function armVersionSnapshots(onSnapshot?: (v: Version) => void): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const unsub = useDocStore.subscribe((s, prev) => {
+    if (s.docEpoch !== prev.docEpoch || s.lastChangeOrigin === "boot") {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      return;
+    }
     if (s.source === prev.source) return;
     if (timer) clearTimeout(timer);
+    const armedDocId = DOC_ID();
     timer = setTimeout(async () => {
-      const v = await snapshot("auto");
+      timer = null;
+      if (DOC_ID() !== armedDocId) return;
+      const v = await snapshot("auto", undefined, armedDocId);
       if (v) onSnapshot?.(v);
     }, IDLE_MS);
   });

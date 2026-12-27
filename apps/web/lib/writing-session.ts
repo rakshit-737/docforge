@@ -11,6 +11,7 @@
    anything: it is a tick in the corner, not a taskmaster.
    ============================================================ */
 import { create } from "zustand";
+import { activeDocId } from "./persistence";
 
 export interface SessionGoal {
   /** Words to write in this sitting. */
@@ -21,11 +22,12 @@ export interface SessionGoal {
   at: number;
 }
 
-const KEY = "docforge.sessionGoal";
+const KEY_PREFIX = "docforge.sessionGoal";
+const keyFor = (docId: string) => (docId === "current" ? KEY_PREFIX : `${KEY_PREFIX}.${docId}`);
 
-function read(): SessionGoal | null {
+function read(docId = activeDocId()): SessionGoal | null {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(keyFor(docId));
     if (!raw) return null;
     const g = JSON.parse(raw) as Partial<SessionGoal>;
     if (typeof g.target !== "number" || typeof g.start !== "number") return null;
@@ -35,10 +37,11 @@ function read(): SessionGoal | null {
   }
 }
 
-function write(goal: SessionGoal | null): void {
+function write(goal: SessionGoal | null, docId = activeDocId()): void {
   try {
-    if (goal) localStorage.setItem(KEY, JSON.stringify(goal));
-    else localStorage.removeItem(KEY);
+    const key = keyFor(docId);
+    if (goal) localStorage.setItem(key, JSON.stringify(goal));
+    else localStorage.removeItem(key);
   } catch {
     /* private mode — the goal simply doesn't survive the session */
   }
@@ -46,14 +49,14 @@ function write(goal: SessionGoal | null): void {
 
 export const useSessionGoal = create<{
   goal: SessionGoal | null;
-  /** Load whatever was set last, once, at boot. */
-  restore(): void;
+  /** Load the goal for the active document. */
+  restore(docId?: string): void;
   set(target: number, currentWords: number): void;
   clear(): void;
 }>((set) => ({
   goal: null,
-  restore() {
-    set({ goal: read() });
+  restore(docId = activeDocId()) {
+    set({ goal: read(docId) });
   },
   set(target, currentWords) {
     const goal: SessionGoal = {
