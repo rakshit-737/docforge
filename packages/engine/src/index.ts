@@ -116,6 +116,7 @@ export {
   imageMetrics,
   MARGINS,
   PAGES,
+  pageSpec,
   RE_SHOT,
   registerUserFace,
   render,
