@@ -462,6 +462,12 @@ async function toMarkdown(
         height: vp.height,
         lines: buildLines(content, vp.width, boldMap),
       });
+      // Release decoded operator lists and page objects on large PDFs.
+      try {
+        (page as { cleanup?: () => void }).cleanup?.();
+      } catch {
+        /* ignore cleanup failures */
+      }
     }
 
     let chars = 0;

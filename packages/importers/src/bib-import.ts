@@ -108,10 +108,18 @@ const ACCENTS: Record<string, string> = {
 /** BibTeX's braces and escapes into plain text a reader would recognise. */
 export function deTex(raw: string): string {
   let s = raw;
-  /* `{\"o}` / `\"{o}` / `\"o` — all three shapes the wild produces. */
-  s = s.replace(/\{?\\([`'^"~=.]|c|v|u|H)\{?([A-Za-z])\}?\}?/g, (m, cmd: string, ch: string) => {
+  /* `{\"o}` / `\"{o}` / `\"o` — punctuation accents accept braced or bare letters;
+     letter accents (\c, \v, \u, \H) require braces or whitespace so `\cite` is untouched. */
+  s = s.replace(/\{?\\([`'^"~=.])\{?([A-Za-z])\}?\}?/g, (_m, cmd: string, ch: string) => {
     return ACCENTS[`\\${cmd}${ch}`] ?? ch;
   });
+  s = s.replace(
+    /\{?\\([cvuH])(?:\{([A-Za-z])\}|\s+([A-Za-z]))\}?/g,
+    (_m, cmd: string, braced: string | undefined, spaced: string | undefined) => {
+      const ch = braced ?? spaced ?? "";
+      return ACCENTS[`\\${cmd}${ch}`] ?? ch;
+    },
+  );
   s = s.replace(/\{?\\(oe|ae|ss|AE|OE|[oOlL])\}?(?![A-Za-z])/g, (m, cmd: string) => {
     return ACCENTS[`\\${cmd}`] ?? cmd;
   });
@@ -176,7 +184,7 @@ const splitAuthors = (field: string): string[] =>
 /* ---------------- BibTeX ---------------- */
 
 /** Read one brace-balanced or quote-delimited value starting at `i`. */
-function readValue(src: string, i: number): { value: string; next: number } {
+function readValue(src: string, i: number): { value: string; next: number; bare: boolean } {
   while (i < src.length && /\s/.test(src[i] as string)) i++;
   const ch = src[i];
   if (ch === "{") {
@@ -186,26 +194,30 @@ function readValue(src: string, i: number): { value: string; next: number } {
       if (src[i] === "{") depth++;
       else if (src[i] === "}") {
         depth--;
-        if (depth === 0) return { value: src.slice(start + 1, i), next: i + 1 };
+        if (depth === 0) return { value: src.slice(start + 1, i), next: i + 1, bare: false };
       }
     }
-    return { value: src.slice(start + 1), next: src.length };
+    return { value: src.slice(start + 1), next: src.length, bare: false };
   }
   if (ch === '"') {
     let depth = 0;
     const start = i;
     for (i++; i < src.length; i++) {
+      if (src[i] === "\\" && src[i + 1] === '"') {
+        i++;
+        continue;
+      }
       if (src[i] === "{") depth++;
       else if (src[i] === "}") depth--;
       else if (src[i] === '"' && depth === 0)
-        return { value: src.slice(start + 1, i), next: i + 1 };
+        return { value: src.slice(start + 1, i), next: i + 1, bare: false };
     }
-    return { value: src.slice(start + 1), next: src.length };
+    return { value: src.slice(start + 1), next: src.length, bare: false };
   }
   // bare word or number, ending at a comma or the entry's close
   const m = /^[^,}\n]*/.exec(src.slice(i));
   const value = m ? m[0].trim() : "";
-  return { value, next: i + (m ? m[0].length : 0) };
+  return { value, next: i + (m ? m[0].length : 0), bare: true };
 }
 
 export function parseBibtex(text: string): BibEntry[] {
@@ -222,8 +234,9 @@ export function parseBibtex(text: string): BibEntry[] {
       const eq = text.indexOf("=", i);
       if (eq < 0) continue;
       const name = text.slice(i, eq).trim();
-      const { value } = readValue(text, eq + 1);
+      const { value, next } = readValue(text, eq + 1);
       strings.set(name.toLowerCase(), deTex(value));
+      re.lastIndex = Math.max(re.lastIndex, next);
       continue;
     }
 
@@ -245,9 +258,9 @@ export function parseBibtex(text: string): BibEntry[] {
       if (eq < 0) break;
       const name = text.slice(i, eq).trim().toLowerCase();
       if (!name || /[{}@]/.test(name)) break;
-      const { value, next } = readValue(text, eq + 1);
-      /* A bare word is either a @string macro or a number (a year, a month). */
-      fields[name] = strings.get(value.toLowerCase()) ?? deTex(value);
+      const { value, next, bare } = readValue(text, eq + 1);
+      /* Only a bare word resolves a @string macro; braced/quoted text stays literal. */
+      fields[name] = (bare ? strings.get(value.toLowerCase()) : undefined) ?? deTex(value);
       i = next;
     }
     re.lastIndex = Math.max(re.lastIndex, i);
@@ -311,6 +324,7 @@ export function parseRis(text: string): BibEntry[] {
     }
     const [, tag = "", value = ""] = m;
     if (tag === "TY") {
+      if (cur) out.push(fromRis(cur));
       cur = { TY: [value.trim()], __last: ["TY"] };
       continue;
     }
@@ -418,7 +432,10 @@ export function parseCslJson(text: string): BibEntry[] {
       const key = sanitiseKey(String(it.id ?? "") || `${surname || "ref"}${year ?? i + 1}`);
       return {
         key,
-        type: CSL_TYPE[it.type ?? ""] ?? it.type ?? "misc",
+        type:
+          (it.type && Object.hasOwn(CSL_TYPE, it.type) ? CSL_TYPE[it.type] : undefined) ??
+          it.type ??
+          "misc",
         authors,
         ...(it.editor?.length ? { editors: it.editor.map(cslName) } : {}),
         ...(year ? { year } : {}),
@@ -437,13 +454,22 @@ export function parseCslJson(text: string): BibEntry[] {
   );
 }
 
-/** Keys must be unique to address anything: collisions take a, b, c. */
+/** Keys must be unique to address anything: collisions take a, b, …, z, 2, 3, …. */
 function dedupeKeys(entries: BibEntry[]): BibEntry[] {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   return entries.map((e) => {
-    const n = seen.get(e.key) ?? 0;
-    seen.set(e.key, n + 1);
-    return n === 0 ? e : { ...e, key: `${e.key}${String.fromCharCode(96 + n)}` };
+    if (!used.has(e.key)) {
+      used.add(e.key);
+      return e;
+    }
+    let candidate = e.key;
+    for (let n = 1; ; n++) {
+      const suffix = n <= 26 ? String.fromCharCode(96 + n) : `-${n - 25}`;
+      candidate = `${e.key}${suffix}`;
+      if (!used.has(candidate)) break;
+    }
+    used.add(candidate);
+    return { ...e, key: candidate };
   });
 }
 
