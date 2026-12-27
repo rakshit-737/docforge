@@ -12,6 +12,7 @@ import { importReport, mergeDefinitions } from "@/lib/bibliography";
 import { downloadBlob, exportDocx, exportHtml, exportPdf } from "@/lib/exports";
 import { toast, useFindStore } from "@/lib/find";
 import { useFocusMode, useMobilePane } from "@/lib/focus-mode";
+import { invalidateFontProbeCache } from "@/lib/font-probe";
 import { importFile, isHeavyImport } from "@/lib/imports";
 import { armLaunchQueue, consumeSharedPayload, sharedToMarkdown } from "@/lib/launch-files";
 import { flushActiveLiveEdit } from "@/lib/live-edit";
@@ -463,6 +464,11 @@ export function StudioShell() {
       if (loaded) setOpenFile(openFileName());
       return loaded;
     });
+    if (typeof document !== "undefined" && "fonts" in document) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) invalidateFontProbeCache();
+      });
+    }
     return () => {
       cancelled = true;
       disarmAutosave();

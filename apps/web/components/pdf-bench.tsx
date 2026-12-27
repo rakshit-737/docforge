@@ -242,7 +242,7 @@ function PageToolbar({ onReopened }: { onReopened: () => void }) {
       <span className="font-mono text-[11px] text-ink-3">
         Pages <b className="text-ink-2">{count || "—"}</b>
       </span>
-      <div className="flex max-w-[38vw] flex-wrap items-center gap-1 overflow-x-auto">
+      <div className="flex max-w-[38vw] flex-nowrap items-center gap-1 overflow-x-auto">
         {pages.map((i) => (
           <button
             key={i}
@@ -393,8 +393,16 @@ function PageToolbar({ onReopened }: { onReopened: () => void }) {
           const f = e.target.files?.[0];
           e.target.value = "";
           if (!f) return;
-          const extra = new Uint8Array(await f.arrayBuffer());
-          void run("Merged", (lib, b) => PageTools.mergePdfs(lib, [b, extra]));
+          try {
+            const extra = new Uint8Array(await f.arrayBuffer());
+            void run("Merged", (lib, b) => PageTools.mergePdfs(lib, [b, extra]));
+          } catch (err) {
+            toast(
+              err instanceof Error && err.message ? err.message : "Could not read PDF to merge",
+              "warn",
+              5000,
+            );
+          }
         }}
       />
     </div>

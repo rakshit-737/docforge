@@ -144,7 +144,10 @@ export function PreviewDeck({
         idx,
         left: Math.max(
           12,
-          Math.min(box.left - scrollBox.left + box.width / 2, scrollBox.width - 170),
+          Math.min(
+            box.left - scrollBox.left + scroller.current.scrollLeft + box.width / 2,
+            scroller.current.scrollLeft + scrollBox.width - 170,
+          ),
         ),
         top: Math.max(12, box.top - scrollBox.top + scroller.current.scrollTop + 12),
       });
@@ -290,7 +293,7 @@ export function PreviewDeck({
           </button>
           <button
             type="button"
-            className="btn-tray text-accent hover:text-accent"
+            className="btn-tray text-danger hover:text-danger"
             onClick={() => {
               removeShotImage(shotMenu.idx);
               setShotMenu(null);

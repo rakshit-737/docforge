@@ -36,6 +36,7 @@ import {
   type UserFont,
   userFontCss,
 } from "./font-file";
+import { invalidateFontProbeCache } from "./font-probe";
 import { docforgeDB, type StoredUserFont } from "./persistence";
 
 export type { FontCut, UserFont } from "./font-file";
@@ -133,6 +134,7 @@ export const installedFontCss = (): string => userFontCss(installed);
 export async function loadUserFonts(): Promise<UserFont[]> {
   installed = await listUserFonts();
   for (const font of installed) await applyUserFont(font);
+  invalidateFontProbeCache();
   return installed;
 }
 

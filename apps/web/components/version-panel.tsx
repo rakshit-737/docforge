@@ -212,11 +212,8 @@ export function VersionPanel({
                       ) : (
                         <>
                           <b className="text-ink">Restoring</b> brings back the lines marked{" "}
-                          <span className="font-mono text-[11.5px] text-[var(--del-ink,#8b0000)]">
-                            −
-                          </span>{" "}
-                          and drops those marked{" "}
-                          <span className="font-mono text-[11.5px] text-ink">+</span>.
+                          <span className="font-mono text-[11.5px] text-danger">−</span> and drops
+                          those marked <span className="font-mono text-[11.5px] text-ink">+</span>.
                         </>
                       )}
                     </p>

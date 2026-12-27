@@ -265,7 +265,6 @@ function SwatchMenu({
                 style={{ boxShadow: "0 0 0 1px var(--rule)" }}
                 onChange={(e) => {
                   pick(e.target.value);
-                  setOpen(false);
                 }}
               />
             </label>

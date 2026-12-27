@@ -13,8 +13,7 @@
    the welcome template), so an empty source at mount is only the boot beat —
    showing "a blank sheet" during it would be a flicker and a lie. The sheet
    arms after the desk has settled (the classic first-visit 700ms). */
-import { useEffect, useState } from "react";
-import { useDocStore } from "@/lib/store";
+import { useDocStore, useUiStore } from "@/lib/store";
 
 const PLATE =
   "pointer-events-auto flex w-full flex-col gap-0.5 border border-line bg-tray px-3.5 py-2.5 text-left transition-colors duration-[160ms] ease-out hover:border-rule active:translate-y-[0.5px]";
@@ -50,12 +49,8 @@ export function EmptyState({
   onOpen: () => void;
 }) {
   const blank = useDocStore((s) => s.source.trim() === "");
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    const t = window.setTimeout(() => setArmed(true), 700);
-    return () => window.clearTimeout(t);
-  }, []);
-  if (!armed || !blank) return null;
+  const docBooted = useUiStore((s) => s.docBooted);
+  if (!docBooted || !blank) return null;
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">

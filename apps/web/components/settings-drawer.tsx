@@ -478,10 +478,14 @@ function ThemeShelf() {
   }, [refresh]);
 
   const save = async () => {
-    const preset = await savePreset(name || "My house style", settings);
-    setName("");
-    await refresh();
-    toast(`“${preset.name}” saved — apply it to any document`, "info", 4500);
+    try {
+      const preset = await savePreset(name || "My house style", settings);
+      setName("");
+      await refresh();
+      toast(`“${preset.name}” saved — apply it to any document`, "info", 4500);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not save style", "warn", 5000);
+    }
   };
 
   const apply = (preset: ThemePreset) => {
@@ -857,12 +861,12 @@ export function SettingsDrawer() {
                   aria-label="Custom accent colour"
                   title="Custom colour"
                   value={normalizeHexColor(settings.accent)}
-                  onChange={(e) => patch({ accent: e.target.value })}
+                  onChange={(e) => patch({ accent: e.target.value }, "settings-text")}
                   className={`df-accent-well h-[22px] w-[22px] cursor-pointer rounded-menu border-0 bg-transparent p-0 shadow-[0_0_0_1px_var(--rule)] ${FOCUS_RING}`}
                 />
               </div>
             </fieldset>
-            <div className="flex gap-2 [&>div]:flex-1 [&>div]:min-w-0">
+            <div className="grid grid-cols-2 gap-2 [&>div]:min-w-0">
               <SelectField
                 id="sPage"
                 label="Page size"
@@ -877,14 +881,14 @@ export function SettingsDrawer() {
                 options={ORIENTATION_OPTIONS}
                 onChange={(v) => patch({ orientation: v })}
               />
-              <SelectField
-                id="sMargins"
-                label="Margins"
-                value={settings.margins}
-                options={MARGIN_OPTIONS}
-                onChange={(v) => patch({ margins: v })}
-              />
             </div>
+            <SelectField
+              id="sMargins"
+              label="Margins"
+              value={settings.margins}
+              options={MARGIN_OPTIONS}
+              onChange={(v) => patch({ margins: v })}
+            />
 
             <details className="group mt-6" open>
               <summary
