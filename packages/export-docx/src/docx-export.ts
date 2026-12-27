@@ -325,9 +325,10 @@ export async function build(
       else if (tag === "sub") nf.sub = true;
       else if (tag === "sup") nf.sup = true;
       else if (tag === "mark")
-        nf.highlight = Engine.HL_COLORS[el.dataset.hl as keyof typeof Engine.HL_COLORS]
-          ? el.dataset.hl
-          : "yellow";
+        nf.highlight =
+          el.dataset.hl && Object.hasOwn(Engine.HL_COLORS, el.dataset.hl)
+            ? el.dataset.hl
+            : "yellow";
       else if (tag === "code") nf.code = true;
       else if (tag === "span" && el.classList.contains("hnum")) {
         nf.color = hex(t.a600);
@@ -338,7 +339,7 @@ export async function build(
         if (d.color) nf.color = d.color.toUpperCase();
         if (d.bg) nf.bg = d.bg.toUpperCase();
         if (d.size) nf.size = HP(parseFloat(d.size));
-        if (d.font) nf.font = d.font;
+        if (d.font) nf.font = Engine.faceName(d.font) || d.font;
         if (d.u) nf.underline = true;
         if (d.sc) nf.sc = true;
         if (d.caps) nf.caps = true;
@@ -390,7 +391,7 @@ export async function build(
 
   function list(el: Element, depth: number) {
     const ordered = el.tagName.toLowerCase() === "ol";
-    if (ordered && depth === 0) olInstance++;
+    const thisInstance = ordered ? ++olInstance : 0;
     const lvl = Math.min(depth, 2);
     [...el.children].forEach((li) => {
       if (li.tagName.toLowerCase() !== "li") return;
@@ -410,7 +411,7 @@ export async function build(
         new Paragraph({
           children: runs(clone, ctx.fmt),
           numbering: ordered
-            ? { reference: "ol-num", level: lvl, instance: olInstance }
+            ? { reference: "ol-num", level: lvl, instance: thisInstance }
             : undefined,
           bullet: ordered ? undefined : { level: lvl },
           alignment: ctx.align,
@@ -475,7 +476,10 @@ export async function build(
           new TableCell({
             shading: isHead ? { fill: hex(t.a75) } : undefined,
             margins: { top: 70, bottom: 70, left: 110, right: 110 },
-            width: colWidths ? { size: colWidths[i], type: WidthType.DXA } : undefined,
+            width:
+              colWidths && colWidths[i] !== undefined
+                ? { size: colWidths[i], type: WidthType.DXA }
+                : undefined,
             children: [
               new Paragraph({
                 children: runs(td, isHead ? { bold: true, color: hex(t.a900) } : {}),
@@ -1154,12 +1158,20 @@ export async function build(
      deliberately carries no header — has none, exactly as the PDF's cover is
      exempt from the mark. The engine measures the word for both formats, so
      the same document gets the same stamp on paper and on screen. */
-  const xmlAttr = (s: unknown) =>
-    String(s ?? "")
+  const xmlAttr = (s: unknown) => {
+    const raw = String(s ?? "");
+    let clean = "";
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw.charCodeAt(i);
+      if (c === 9 || c === 10 || c === 13 || c >= 32) clean += raw[i];
+    }
+    return clean
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  };
+  const safeVmlFont = (s: string) => s.replace(/["';:{}<>\\]/g, "");
   const mark = Engine.watermarkMetrics(settings.watermark, pg);
   const watermarkRuns = (): unknown[] => {
     if (!mark.text) return [];
@@ -1180,7 +1192,7 @@ export async function build(
       `rotation:315;z-index:-251658752;mso-position-horizontal:center;mso-position-horizontal-relative:margin;` +
       `mso-position-vertical:center;mso-position-vertical-relative:margin" o:allowincell="f" ` +
       `fillcolor="#d7dbe0" stroked="f">` +
-      `<v:textpath style="font-family:&quot;${xmlAttr(f.head)}&quot;;font-size:1pt;font-weight:bold" string="${xmlAttr(mark.text)}"/>` +
+      `<v:textpath style="font-family:&quot;${xmlAttr(safeVmlFont(f.head))}&quot;;font-size:1pt;font-weight:bold" string="${xmlAttr(mark.text)}"/>` +
       `</v:shape></w:pict></w:r>`;
     return [D.ImportedXmlComponent.fromXmlString(xml).root[0]];
   };
@@ -1189,34 +1201,43 @@ export async function build(
      PDF's @top-center margin box puts it. Its printed height is the reader's;
      the width follows the image's own proportions, read out of the file's
      header because a data URL carries no dimensions of its own. */
-  const letterheadParas = (): unknown[] => {
+  const letterheadSpec = (() => {
     const src = typeof settings.letterhead === "string" ? settings.letterhead.trim() : "";
-    if (!src.startsWith("data:image/")) return [];
+    if (!src.startsWith("data:image/")) return null;
     try {
       const { arr, type } = dataUrlBytes(src);
       /* The engine reads the logo's own header, so the CSS and Word scale it
          from the same numbers. */
       const nat = Engine.imageMetrics(src);
-      if (!nat) return [];
+      if (!nat) return null;
       const mm = Math.max(6, Math.min(30, parseFloat(String(settings.letterheadSize)) || 14));
       const h = Math.round((mm * 96) / 25.4);
-      return [
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 0, after: 40 },
-          children: [
-            new ImageRun({
-              type: type as never,
-              data: arr,
-              altText: { title: "Letterhead", description: "Letterhead", name: "Letterhead" },
-              transformation: { width: Math.max(1, Math.round((h * nat.w) / nat.h)), height: h },
-            }),
-          ] as never,
-        }),
-      ];
+      return {
+        type: type as never,
+        data: arr,
+        width: Math.max(1, Math.round((h * nat.w) / nat.h)),
+        height: h,
+      };
     } catch {
-      return [];
+      return null;
     }
+  })();
+  const letterheadParas = (): unknown[] => {
+    if (!letterheadSpec) return [];
+    return [
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 0, after: 40 },
+        children: [
+          new ImageRun({
+            type: letterheadSpec.type,
+            data: letterheadSpec.data,
+            altText: { title: "Letterhead", description: "Letterhead", name: "Letterhead" },
+            transformation: { width: letterheadSpec.width, height: letterheadSpec.height },
+          }),
+        ] as never,
+      }),
+    ];
   };
   const headerLead = [...watermarkRuns()];
   const headerChildren = settings.header
@@ -1346,7 +1367,7 @@ export async function build(
   const usedFonts = new Set([f.head, f.body]);
   if (contentEl.querySelector("pre, code, kbd, samp")) usedFonts.add(MONO);
   contentEl.querySelectorAll<HTMLElement>("span.dfspan[data-font]").forEach((s) => {
-    if (s.dataset.font) usedFonts.add(s.dataset.font);
+    if (s.dataset.font) usedFonts.add(Engine.faceName(s.dataset.font) || s.dataset.font);
   });
   const fp = fontPayload(usedFonts);
 

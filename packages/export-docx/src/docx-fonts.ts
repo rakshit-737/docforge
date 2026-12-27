@@ -197,6 +197,19 @@ const ROLE_TAG: Record<string, string> = {
   boldItalic: "w:embedBoldItalic",
 };
 
+const xmlAttr = (s: string): string => {
+  let clean = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 9 || c === 10 || c === 13 || c >= 32) clean += s[i];
+  }
+  return clean
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+};
+
 /* Rewrite <w:fonts> so each real family owns the four parts already in the package. */
 function regroup(xml: string, families: EmbedFamily[]): string {
   // Harvest the (cut name -> rId, fontKey) pairs the library generated.
@@ -226,20 +239,20 @@ function regroup(xml: string, families: EmbedFamily[]): string {
       if (!embeds) return "";
       const sig = (parts[fam.cuts.regular as string] || ({} as { sig?: string })).sig || "";
       return (
-        `<w:font w:name="${fam.name}">` +
-        `<w:charset w:val="00"/><w:family w:val="${fam.family || "auto"}"/>` +
-        `<w:pitch w:val="${fam.pitch || "variable"}"/>${sig}${embeds}</w:font>`
+        `<w:font w:name="${xmlAttr(fam.name)}">` +
+        `<w:charset w:val="00"/><w:family w:val="${xmlAttr(fam.family || "auto")}"/>` +
+        `<w:pitch w:val="${xmlAttr(fam.pitch || "variable")}"/>${sig}${embeds}</w:font>`
       );
     })
     .join("");
 
-  const open = xml.slice(0, xml.indexOf(">", xml.indexOf("<w:fonts")) + 1);
-  return (
-    xml.slice(0, xml.indexOf("<w:fonts")) +
-    open.slice(open.indexOf("<w:fonts")) +
-    body +
-    "</w:fonts>"
-  );
+  const start = xml.indexOf("<w:fonts");
+  if (start < 0) return xml;
+  const gt = xml.indexOf(">", start);
+  if (gt < 0) return xml;
+  const openRaw = xml.slice(start, gt + 1);
+  const open = openRaw.endsWith("/>") ? `${openRaw.slice(0, -2)}>` : openRaw;
+  return xml.slice(0, start) + open + body + "</w:fonts>";
 }
 
 /**
