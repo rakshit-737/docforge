@@ -35,6 +35,11 @@ function syncUserFontStyleTag(): void {
   tag.textContent = css;
 }
 
+const loadedFontFamilies = new Set<string>();
+export function resetFontLoadCache(): void {
+  loadedFontFamilies.clear();
+}
+
 async function ensureActiveFontsLoaded(
   Engine: StudioRuntime["Engine"],
   settings: Settings,
@@ -49,19 +54,29 @@ async function ensureActiveFontsLoaded(
   for (const key of [settings.fontHead, settings.fontBody]) {
     if (!key || key === "theme") continue;
     const raw = String(key);
-    const face = Engine.FACES[raw];
+    const face = Object.hasOwn(Engine.FACES, raw) ? Engine.FACES[raw] : undefined;
     if (face?.name) fams.add(face.name);
     else if (raw.startsWith("sys:")) fams.add(raw.slice(4));
     else fams.add(raw);
   }
-  const loads = [...fams].flatMap((fam) => [
-    document.fonts.load(`400 12px "${fam.replace(/"/g, "")}"`),
-    document.fonts.load(`700 12px "${fam.replace(/"/g, "")}"`),
-  ]);
-  await Promise.race([
-    Promise.allSettled([...loads, document.fonts.ready]),
-    new Promise((r) => setTimeout(r, 900)),
-  ]);
+  const missing = [...fams].filter((fam) => !loadedFontFamilies.has(fam));
+  if (!missing.length) return;
+  const loads = missing.flatMap((fam) => {
+    const clean = fam.replace(/"/g, "");
+    return [document.fonts.load(`400 12px "${clean}"`), document.fonts.load(`700 12px "${clean}"`)];
+  });
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      Promise.allSettled([...loads, document.fonts.ready]),
+      new Promise<void>((resolve) => {
+        timeoutId = setTimeout(resolve, 900);
+      }),
+    ]);
+    for (const fam of missing) loadedFontFamilies.add(fam);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 function registerHandlers(Paged: typeof PagedNS) {
@@ -369,7 +384,7 @@ export class PreviewController {
         attachments as Parameters<typeof Engine.render>[2],
       );
       sanitizeRenderedHtml(doc);
-      this.lastContentEl = (doc.querySelector(".content")?.cloneNode(true) as HTMLElement) ?? null;
+      const nextContentEl = (doc.querySelector(".content")?.cloneNode(true) as HTMLElement) ?? null;
 
       /* User fonts sit in a dedicated <style data-df-user-fonts> in <head> so
          Paged.js's csstree does not re-parse megabytes of base64 TTFs on every keystroke. */
@@ -428,6 +443,7 @@ export class PreviewController {
       stage = null;
       this.previewer = nextPreviewer;
       nextPreviewer = null;
+      this.lastContentEl = nextContentEl;
       this.cachedPages = [...this.deck.querySelectorAll<HTMLElement>(".pagedjs_page")];
       if (prevPreviewer) {
         try {
@@ -495,7 +511,7 @@ export class PreviewController {
   applyZoom(settings: Settings) {
     if (!this.runtime) return;
     const { Engine } = this.runtime;
-    const pg = Engine.PAGES[settings.page] || Engine.PAGES.A4;
+    const pg = Engine.pageSpec(settings);
     if (!pg) return;
     const pgPx = (pg.w * 96) / 25.4;
     const avail = this.scroller.clientWidth - 44;

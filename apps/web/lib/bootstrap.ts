@@ -134,7 +134,7 @@ export function loadFontData(): Promise<Record<string, string>> {
           if (have[key]) return;
           const file = `${key}.ttf`;
           const res = await fetch(`/fonts/${file}`);
-          if (!res.ok) return;
+          if (!res.ok) throw new Error(`Failed to fetch /fonts/${file}: ${res.status}`);
           const buf = new Uint8Array(await res.arrayBuffer());
           let bin = "";
           const CHUNK = 0x8000;
