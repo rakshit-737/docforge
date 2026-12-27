@@ -74,10 +74,13 @@ function cleanup(html: string): string {
   }
 
   // Internal anchors (bookmarks, cross-references) point nowhere once the
-  // document leaves Word — keep the text, lose the link.
+  // document leaves Word — keep the text, lose the link. Strip unsafe schemes.
   for (const a of [...body.querySelectorAll("a")]) {
-    const href = a.getAttribute("href");
-    if (!href || href.startsWith("#")) a.replaceWith(...a.childNodes);
+    const href = (a.getAttribute("href") || "").trim();
+    const compact = href.replace(/\s+/g, "");
+    if (!href || href.startsWith("#") || /^(javascript|vbscript|data):/i.test(compact)) {
+      a.replaceWith(...a.childNodes);
+    }
   }
 
   for (const p of [...body.querySelectorAll("p")]) {
@@ -114,10 +117,15 @@ async function toHtml(arrayBuffer: ArrayBuffer): Promise<{ html: string; message
         convertImage:
           imgEl &&
           imgEl((img) =>
-            img.read("base64").then((b64) => ({
-              src: "data:" + img.contentType + ";base64," + b64,
-              alt: img.altText || "",
-            })),
+            img.read("base64").then((b64) => {
+              const safeType = /^image\/[a-z0-9.+-]+$/i.test(img.contentType || "")
+                ? img.contentType
+                : "image/png";
+              return {
+                src: "data:" + safeType + ";base64," + b64,
+                alt: img.altText || "",
+              };
+            }),
           ),
       },
     );

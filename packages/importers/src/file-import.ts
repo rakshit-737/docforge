@@ -20,9 +20,30 @@
 const u16 = (d: DataView, o: number): number => d.getUint16(o, true);
 const u32 = (d: DataView, o: number): number => d.getUint32(o, true);
 
+const MAX_ZIP_ENTRY_BYTES = 64 * 1024 * 1024; // 64 MiB cap per zip member against zip bombs
+
 async function inflateRaw(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_ZIP_ENTRY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("Zip entry exceeds safe size limit");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
 }
 
 interface ZipEntry {
@@ -54,12 +75,17 @@ function zipOpen(buf: ArrayBuffer): ZipReader {
   const dec = new TextDecoder();
   const entries = new Map<string, ZipEntry>();
   for (let i = 0; i < count; i++) {
-    if (u32(d, p) !== 0x02014b50) throw new Error("Damaged zip directory");
+    if (p + 46 > bytes.length || u32(d, p) !== 0x02014b50) {
+      throw new Error("Damaged zip directory");
+    }
     const method = u16(d, p + 10);
     const compSize = u32(d, p + 20);
     const nameLen = u16(d, p + 28),
       extraLen = u16(d, p + 30),
       cmtLen = u16(d, p + 32);
+    if (p + 46 + nameLen + extraLen + cmtLen > bytes.length) {
+      throw new Error("Damaged zip directory");
+    }
     const localOff = u32(d, p + 42);
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
     entries.set(name, { method, compSize, localOff });
@@ -74,8 +100,13 @@ function zipOpen(buf: ArrayBuffer): ZipReader {
       if (!e) throw new Error("Missing zip entry: " + name);
       // the local header repeats name/extra with its own lengths
       const lh = e.localOff;
-      if (u32(d, lh) !== 0x04034b50) throw new Error("Damaged zip entry");
+      if (lh + 30 > bytes.length || u32(d, lh) !== 0x04034b50) {
+        throw new Error("Damaged zip entry");
+      }
       const start = lh + 30 + u16(d, lh + 26) + u16(d, lh + 28);
+      if (start + e.compSize > bytes.length) {
+        throw new Error("Damaged zip entry");
+      }
       const raw = bytes.subarray(start, start + e.compSize);
       if (e.method === 0) return raw;
       if (e.method === 8) return inflateRaw(raw);
@@ -107,7 +138,8 @@ const mdCell = (t: unknown): string =>
 
 function mdTable(rows: unknown[][]): string {
   if (!rows.length) return "";
-  const width = Math.max(...rows.map((r) => r.length));
+  let width = 0;
+  for (const r of rows) if (r.length > width) width = r.length;
   const pad = (r: unknown[]) => {
     const o = r.slice();
     while (o.length < width) o.push("");
@@ -233,11 +265,12 @@ async function xlsx(buf: ArrayBuffer): Promise<string> {
           if (t === "s") v = shared[+v] ?? "";
           else if (t === "b") v = v === "1" ? "TRUE" : "FALSE";
         }
-        if (idx >= 0) {
+        if (idx >= 0 && idx < 256) {
           while (out.length < idx) out.push("");
           out[idx] = v;
-        } else out.push(v);
+        } else if (idx < 0) out.push(v);
       }
+      while (out.length && !String(out[out.length - 1] ?? "").trim()) out.pop();
       rows.push(out);
     }
     while (rows.length && (rows[rows.length - 1] ?? []).every((f) => !String(f).trim())) rows.pop();
@@ -373,7 +406,19 @@ async function epub(
 
   const parts: string[] = [];
   for (const href of order) {
-    const path = decodeURIComponent(base + href).replace(/^\.?\//, "");
+    let decoded = base + href;
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      /* keep raw href on malformed percent-escape */
+    }
+    const segs: string[] = [];
+    for (const seg of decoded.replace(/^\.?\//, "").split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") segs.pop();
+      else segs.push(seg);
+    }
+    const path = segs.join("/");
     if (!z.has(path)) continue;
     const md = htmlToMd(await z.text(path));
     if (md && md.trim()) parts.push(md.trim());
@@ -397,7 +442,12 @@ function ipynb(text: string): string {
     const body = src(cell).trim();
     if (!body) continue;
     if (cell.cell_type === "markdown") parts.push(body);
-    else if (cell.cell_type === "code") parts.push("```" + lang + "\n" + body + "\n```");
+    else if (cell.cell_type === "code") {
+      let maxRun = 2;
+      for (const m of body.matchAll(/`+/g)) if (m[0].length > maxRun) maxRun = m[0].length;
+      const fence = "`".repeat(maxRun + 1);
+      parts.push(fence + lang + "\n" + body + "\n" + fence);
+    }
   }
   if (!parts.length) throw new Error("Empty notebook");
   return parts.join("\n\n");
