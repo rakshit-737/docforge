@@ -65,7 +65,11 @@ export interface StoredPreset {
 interface DocForgeDB extends DBSchema {
   documents: { key: string; value: StoredDoc };
   docMeta: { key: string; value: StoredDocMeta };
-  versions: { key: string; value: StoredVersion; indexes: { "by-time": number } };
+  versions: {
+    key: string;
+    value: StoredVersion;
+    indexes: { "by-time": number; "by-doc": string };
+  };
   fonts: { key: string; value: StoredUserFont };
   presets: { key: string; value: StoredPreset };
 }
@@ -77,8 +81,8 @@ let db: Promise<IDBPDatabase<DocForgeDB>> | null = null;
     upgrade only creates what is missing, so a reader arriving from any
     earlier version keeps everything they had. */
 export function docforgeDB(): Promise<IDBPDatabase<DocForgeDB>> {
-  db ??= openDB<DocForgeDB>("docforge", 5, {
-    upgrade(d) {
+  db ??= openDB<DocForgeDB>("docforge", 6, {
+    upgrade(d, _oldVersion, _newVersion, tx) {
       if (!d.objectStoreNames.contains("documents")) {
         d.createObjectStore("documents", { keyPath: "id" });
       }
@@ -86,7 +90,14 @@ export function docforgeDB(): Promise<IDBPDatabase<DocForgeDB>> {
         d.createObjectStore("docMeta", { keyPath: "id" });
       }
       if (!d.objectStoreNames.contains("versions")) {
-        d.createObjectStore("versions", { keyPath: "id" }).createIndex("by-time", "at");
+        const vs = d.createObjectStore("versions", { keyPath: "id" });
+        vs.createIndex("by-time", "at");
+        vs.createIndex("by-doc", "docId");
+      } else {
+        const vs = tx.objectStore("versions");
+        if (!vs.indexNames.contains("by-doc")) {
+          vs.createIndex("by-doc", "docId");
+        }
       }
       if (!d.objectStoreNames.contains("fonts")) {
         d.createObjectStore("fonts", { keyPath: "name" });
@@ -95,6 +106,9 @@ export function docforgeDB(): Promise<IDBPDatabase<DocForgeDB>> {
         d.createObjectStore("presets", { keyPath: "name" });
       }
     },
+  }).catch((err) => {
+    db = null;
+    throw err;
   });
   return db;
 }

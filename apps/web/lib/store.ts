@@ -50,11 +50,14 @@ export interface DocState {
   spliceSource: (from: number, to: number, insert: string, origin?: ChangeOrigin) => void;
   patchSettings: (patch: Partial<Settings>, origin?: ChangeOrigin) => void;
   setAttachments: (attachments: Record<string, unknown>, origin?: ChangeOrigin) => void;
-  replaceDocument: (doc: {
-    source: string;
-    settings: Settings;
-    attachments?: Record<string, unknown>;
-  }) => void;
+  replaceDocument: (
+    doc: {
+      source: string;
+      settings: Settings;
+      attachments?: Record<string, unknown>;
+    },
+    origin?: ChangeOrigin,
+  ) => void;
 }
 
 export const useDocStore = create<DocState>((set) => ({
@@ -103,7 +106,7 @@ export const useDocStore = create<DocState>((set) => ({
         ? s
         : { attachments, lastChangeOrigin: origin, dirtySeq: s.dirtySeq + 1 },
     ),
-  replaceDocument: ({ source, settings, attachments }) =>
+  replaceDocument: ({ source, settings, attachments }, origin = "boot") =>
     set((s) => {
       pendingSplice = null;
       return {
@@ -112,7 +115,7 @@ export const useDocStore = create<DocState>((set) => ({
         attachments: attachments ?? {},
         accentTouched: false,
         docEpoch: s.docEpoch + 1,
-        lastChangeOrigin: "boot",
+        lastChangeOrigin: origin,
       };
     }),
 }));

@@ -41,9 +41,12 @@ let opener: ((file: File) => Promise<boolean>) | null = null;
     nothing at all where the API is missing. */
 export function armLaunchQueue(open: (file: File) => Promise<boolean>): () => void {
   opener = open;
+  const disarm = () => {
+    if (opener === open) opener = null;
+  };
   const q = (window as unknown as { launchQueue?: LaunchQueue }).launchQueue;
-  if (!q || typeof q.setConsumer !== "function") return () => {};
-  if (armed) return () => {};
+  if (!q || typeof q.setConsumer !== "function") return disarm;
+  if (armed) return disarm;
   armed = true;
   q.setConsumer((params) => {
     const handles = params?.files ?? [];
@@ -64,8 +67,7 @@ export function armLaunchQueue(open: (file: File) => Promise<boolean>): () => vo
       }
     })();
   });
-  /* The consumer outlives a re-render on purpose; there is nothing to undo. */
-  return () => {};
+  return disarm;
 }
 
 export interface SharedPayload {

@@ -175,6 +175,7 @@ export async function deleteDocument(id: string): Promise<string> {
     const rest = await listDocuments();
     const next = rest[0];
     if (next) {
+      forgetOpenFile();
       setActiveDocId(next.id);
       rememberActive(next.id);
       const doc = await db.get("documents", next.id);

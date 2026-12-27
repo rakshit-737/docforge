@@ -177,6 +177,7 @@ export function StudioShell() {
     } catch {}
     return () => {
       useUiStore.getState().setDocBooted(false);
+      useFocusMode.getState().set(false);
     };
   }, []);
 
@@ -199,15 +200,18 @@ export function StudioShell() {
          reader's manuscript). */
       forgetOpenFile();
       setOpenFile(null);
-      s.replaceDocument(doc);
+      s.replaceDocument(doc, "settings-instant");
       toast(`Loaded “${label}”`, "info", 6000, {
         label: "Undo",
         onClick: () => {
-          useDocStore.getState().replaceDocument({
-            source: snap.source,
-            settings: snap.settings,
-            attachments: snap.attachments,
-          });
+          useDocStore.getState().replaceDocument(
+            {
+              source: snap.source,
+              settings: snap.settings,
+              attachments: snap.attachments,
+            },
+            "settings-instant",
+          );
           useDocStore.setState({ accentTouched: snap.accentTouched });
         },
       });
@@ -235,6 +239,7 @@ export function StudioShell() {
         attachments: doc.attachments,
         title: (doc.settings.title as string) || label,
       });
+      setOpenFile(openFileName());
       toast(`Opened “${label}” as a new document — your other work is untouched`, "info", 6000);
     },
     [applyWithUndo],
@@ -401,6 +406,20 @@ export function StudioShell() {
     }
   }, [handleImport]);
 
+  /* Keep masthead open-file badge in sync whenever DocumentsMenu switches,
+     creates, duplicates, or deletes a document (forgetOpenFile runs inside). */
+  const docEpoch = useDocStore((s) => s.docEpoch);
+  useEffect(() => {
+    if (docEpoch >= 0) setOpenFile(openFileName());
+  }, [docEpoch]);
+
+  /* Keep latest callbacks in refs so the boot/share_target effect runs ONCE
+     and never gets torn down after scrubing ?title=&text=&url= from the URL. */
+  const handleImportRef = useRef(handleImport);
+  handleImportRef.current = handleImport;
+  const openAsDocumentRef = useRef(openAsDocument);
+  openAsDocumentRef.current = openAsDocument;
+
   /* Unified deterministic startup + OS launch/share queue: restores user fonts
      and IndexedDB session BEFORE PreviewDeck composes once, and ensures an
      incoming Web Share payload lands after restoreSession instead of racing it. */
@@ -418,7 +437,7 @@ export function StudioShell() {
         ]);
         if (cancelled) return;
         if (shared) {
-          await openAsDocument(shared.title || "Shared text", {
+          await openAsDocumentRef.current(shared.title || "Shared text", {
             source: sharedToMarkdown(shared),
             settings: { ...useDocStore.getState().settings, title: shared.title } as Settings,
           });
@@ -440,7 +459,7 @@ export function StudioShell() {
       }
     })();
     const disarmLaunch = armLaunchQueue(async (file) => {
-      const loaded = await handleImport(file);
+      const loaded = await handleImportRef.current(file);
       if (loaded) setOpenFile(openFileName());
       return loaded;
     });
@@ -450,7 +469,7 @@ export function StudioShell() {
       disarmVersions();
       disarmLaunch();
     };
-  }, [handleImport, openAsDocument]);
+  }, []);
 
   const jumpToLine = useCallback(
     (n: number) => {
