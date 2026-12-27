@@ -38,14 +38,19 @@ describe("sanitizeRenderedHtml", () => {
     const script = makeNode("SCRIPT");
     const iframe = makeNode("IFRAME", { src: "https://evil.example", srcdoc: "<p>x</p>" });
     const badStyle = makeNode("STYLE");
-    const goodStyle = makeNode("STYLE", { "data-df-internal": "1" });
+    const spoofedStyle = makeNode("STYLE", { "data-df-internal": "1" });
+    const template = makeNode("TEMPLATE");
+    const link = makeNode("LINK", { rel: "alternate stylesheet", href: "https://evil.example/x" });
+    const animate = makeNode("ANIMATE", { attributeName: "href", values: "javascript:alert(1)" });
     const badImg = makeNode("IMG", {
       src: "data:text/html,<script>alert(1)</script>",
+      srcset: "javascript:alert(1) 1x",
       onerror: "alert(1)",
       alt: "broken",
     });
     const badLink = makeNode("A", {
       href: " \u0000javascript:alert(1)",
+      ping: "javascript:alert(1)",
       ONCLICK: "steal()",
     });
     const safeImg = makeNode("IMG", {
@@ -59,7 +64,10 @@ describe("sanitizeRenderedHtml", () => {
         script,
         iframe,
         badStyle,
-        goodStyle,
+        spoofedStyle,
+        template,
+        link,
+        animate,
         badImg,
         badLink,
         safeImg,
@@ -72,14 +80,19 @@ describe("sanitizeRenderedHtml", () => {
     expect(script.removed).toBe(true);
     expect(iframe.removed).toBe(true);
     expect(badStyle.removed).toBe(true);
-    expect(goodStyle.removed).toBe(false);
+    expect(spoofedStyle.removed).toBe(true);
+    expect(template.removed).toBe(true);
+    expect(link.removed).toBe(true);
+    expect(animate.removed).toBe(true);
 
     expect(badImg.removed).toBe(false);
     expect(badImg.hasAttribute("onerror")).toBe(false);
     expect(badImg.hasAttribute("src")).toBe(false);
+    expect(badImg.hasAttribute("srcset")).toBe(false);
     expect(badImg.getAttribute("alt")).toBe("broken");
 
     expect(badLink.hasAttribute("href")).toBe(false);
+    expect(badLink.hasAttribute("ping")).toBe(false);
     expect(badLink.hasAttribute("onclick")).toBe(false);
 
     expect(safeImg.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");

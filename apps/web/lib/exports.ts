@@ -145,9 +145,9 @@ export async function buildStandaloneHtml(
   const content = doc.querySelector(".content")?.innerHTML ?? doc.innerHTML;
   const title = (settings.title as string) || "Document";
   const author = (settings.author as string) || "";
-  const css = [docCss, Engine.dynamicCss(settings), Engine.fontFaceCss(), await katexCss()].join(
-    "\n",
-  );
+  const css = [docCss, Engine.dynamicCss(settings), Engine.fontFaceCss(), await katexCss()]
+    .join("\n")
+    .replace(/<\/style/gi, "<\\/style");
   /* `.doc` and the theme class are what doc.css hangs everything on; the
      wrapper reproduces the shape the preview composes into, minus the pages. */
   const theme = (settings.theme as string) || "modern";

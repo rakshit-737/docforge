@@ -11,16 +11,30 @@
 
 const BLOCKED_TAGS = new Set([
   "SCRIPT",
+  "STYLE",
+  "TEMPLATE",
   "IFRAME",
   "OBJECT",
   "EMBED",
   "APPLET",
   "BASE",
   "META",
+  "LINK",
   "FOREIGNOBJECT",
+  "ANIMATE",
+  "SET",
 ]);
 
-const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster"]);
+const URL_ATTRS = new Set([
+  "href",
+  "src",
+  "srcset",
+  "ping",
+  "xlink:href",
+  "action",
+  "formaction",
+  "poster",
+]);
 const MEDIA_TAGS = new Set(["IMG", "SOURCE", "VIDEO", "AUDIO"]);
 
 const UNSAFE_SCHEME = /^\s*(javascript|vbscript):/i;
@@ -48,17 +62,6 @@ export function sanitizeRenderedHtml(root: Element): void {
     if (BLOCKED_TAGS.has(tag)) {
       doomed.push(el);
       continue;
-    }
-    if (tag === "STYLE" && !el.hasAttribute("data-df-internal")) {
-      doomed.push(el);
-      continue;
-    }
-    if (tag === "LINK") {
-      const rel = (el.getAttribute("rel") || "").toLowerCase();
-      if (rel === "import" || rel === "preload" || rel === "stylesheet") {
-        doomed.push(el);
-        continue;
-      }
     }
     for (const attr of [...el.attributes]) {
       const lower = attr.name.toLowerCase();

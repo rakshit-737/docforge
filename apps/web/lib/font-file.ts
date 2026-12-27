@@ -133,10 +133,17 @@ export function kindOf(family: string): "sans" | "serif" {
 }
 
 /** `__FONT_DATA__` keys are `<stem>-<Cut>`, so the stem must be free of the
-    separator and of anything that would need quoting. */
+    separator and of anything that would need quoting. A short hash prevents
+    collisions between punctuation-only or non-ASCII family names. */
 export function stemFor(family: string): string {
   const base = family.replace(/[^A-Za-z0-9]+/g, "") || "UserFont";
-  return `User${base.slice(0, 40)}`;
+  let h = 2166136261;
+  for (let i = 0; i < family.length; i++) {
+    h ^= family.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const tag = (h >>> 0).toString(36);
+  return `User${base.slice(0, 32)}_${tag}`;
 }
 
 /** Bytes to base64, chunked so a 300 KB face doesn't blow the argument list. */
@@ -162,12 +169,18 @@ const CUT_CSS: Record<FontCut, { weight: number; style: string }> = {
 export function userFontCss(fonts: UserFont[]): string {
   let css = "";
   for (const font of fonts) {
+    const safeName = font.name.replace(/["'{};\\<>/\r\n]/g, "").trim();
+    if (!safeName) continue;
     for (const [cut, b64] of Object.entries(font.cuts)) {
       if (!b64) continue;
       const s = CUT_CSS[cut as FontCut];
+      // Detect CFF OpenType header ("OTTO") vs TrueType outlines.
+      const isOtf = b64.startsWith("T1RUT");
+      const mime = isOtf ? "font/otf" : "font/ttf";
+      const fmt = isOtf ? "opentype" : "truetype";
       css +=
-        `@font-face{font-family:"${font.name}";font-style:${s.style};font-weight:${s.weight};` +
-        `font-display:block;src:url(data:font/ttf;base64,${b64}) format("truetype")}\n`;
+        `@font-face{font-family:"${safeName}";font-style:${s.style};font-weight:${s.weight};` +
+        `font-display:block;src:url(data:${mime};base64,${b64}) format("${fmt}")}\n`;
     }
   }
   return css;
