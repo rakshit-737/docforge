@@ -273,6 +273,7 @@ body.pdf-mode #btnSettings, body.pdf-mode #btnDocx, body.pdf-mode #btnPdf { disp
 .sgroup .hint code { font-size: 11px; }
 .lhrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .lhrow img { height: 32px; max-width: 120px; object-fit: contain; padding: 2px; background: #fff; border: 1px solid var(--line); border-radius: var(--rc); }
+#sLetterheadPreview[hidden], #sLetterheadClear[hidden], #sLetterheadSizeField[hidden] { display: none; }
 .sgroup summary {
   font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.14em;
   color: var(--tx2); font-weight: 700;
@@ -1056,6 +1057,7 @@ body.pdf-mode #pdfEditor { display: flex; animation: deskIn var(--dur2) var(--ea
   z-index: 40;
   animation: rise 0.16s ease-out;
 }
+#outlinePanel[hidden] { display: none; }
 .ol-tabs {
   display: flex;
   gap: 2px;
@@ -1184,7 +1186,7 @@ body.pdf-mode #pdfEditor { display: flex; animation: deskIn var(--dur2) var(--ea
 /* ---------------- PRINT: only the pages ---------------- */
 @media print {
   html, body { overflow: visible; background: #fff; }
-  #topbar, #settings, #editorPane, #previewBar, #toasts, .overlay, #imgMenu, .popmenu, #embedHint, #outlinePanel, #lintPanel, #pdfEditor { display: none !important; }
+  #topbar, #settings, #editorPane, #previewBar, #toasts, .overlay, #imgMenu, .popmenu, #embedHint, #outlinePanel, #lintPanel, #pdfEditor, #floatTb, #paneDivider, #btnFocusExit { display: none !important; }
   body.pdf-mode #main { display: block !important; }
   #main, #previewPane, #previewScroll { display: block; height: auto; overflow: visible; padding: 0; background: #fff; }
   #scaleWrap { transform: none !important; width: auto; margin: 0; }

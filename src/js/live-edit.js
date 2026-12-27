@@ -69,14 +69,20 @@ const LiveEdit = (() => {
       case "U": return wrap("++");
       case "SUB": return wrap("~");
       case "SUP": return wrap("^");
-      case "CODE": return "`" + ch.textContent + "`";
+      case "CODE": {
+        const txt = ch.textContent;
+        const maxRun = (txt.match(/`+/g) || []).reduce((m, s) => Math.max(m, s.length), 0);
+        const fence = "`".repeat(maxRun + 1);
+        const pad = txt.startsWith("`") || txt.endsWith("`") ? " " : "";
+        return fence + pad + txt + pad + fence;
+      }
       case "MARK": {
         const hl = ch.dataset.hl;
         return hl && hl !== "yellow" ? wrap(`=={${hl}}`, "==") : wrap("==");
       }
       case "A": {
-        const href = ch.getAttribute("href") || "";
-        return href && !href.startsWith("#") ? `[${inner()}](${href})` : inner();
+        const href = (ch.getAttribute("href") || "").trim();
+        return href && /^(https?:|mailto:|\/)/i.test(href) ? `[${inner()}](${href})` : inner();
       }
       case "IMG": return `![${ch.alt || ""}](${ch.getAttribute("src") || ""})`;
       default: return inner();
@@ -169,7 +175,10 @@ const LiveEdit = (() => {
     if (el.tagName === "PRE") {
       const code = el.querySelector("code") || el;
       const lang = ((code.className || "").match(/language-([\w+-]+)/) || [])[1] || "";
-      return "```" + lang + "\n" + code.textContent.replace(/\n$/, "") + "\n```";
+      const body = code.textContent.replace(/\n$/, "");
+      const maxRun = (body.match(/`+/g) || []).reduce((m, s) => Math.max(m, s.length), 2);
+      const fence = "`".repeat(maxRun + 1);
+      return fence + lang + "\n" + body + "\n" + fence;
     }
     if (el.tagName === "UL" || el.tagName === "OL") return listMd(el, 0);
     if (el.tagName === "TABLE") return tableMd(el);
@@ -193,9 +202,15 @@ const LiveEdit = (() => {
     }
     let lines = blockMd(frags[0]).split("\n");
     for (let i = 1; i < frags.length; i++) {
-      // continuation fragments carry cloned attributes — drop their duplicate
-      // caption line and separator row before stitching
-      let bLines = blockMd(frags[i]).split("\n").filter(l => !/^\|\s*:?-{3}/.test(l) && !/^\[table:/.test(l));
+      // continuation fragments carry cloned attributes — drop only the leading
+      // caption line and separator row at index 1 before stitching
+      let bLines = blockMd(frags[i]).split("\n");
+      if (tag === "TABLE") {
+        if (bLines[0] && /^\[table:/.test(bLines[0])) bLines.shift();
+        if (bLines[1] && /^\|\s*:?-{3}/.test(bLines[1])) bLines.splice(1, 1);
+      } else {
+        bLines = bLines.filter(l => !/^\[table:/.test(l));
+      }
       const contFirst = frags[i].firstElementChild && frags[i].firstElementChild.hasAttribute("data-split-from");
       if (contFirst && lines.length && bLines.length && tag !== "TABLE") {
         const b0 = bLines[0].replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/^>\s?/, "");
@@ -510,6 +525,10 @@ const LiveEdit = (() => {
     if (!hooks.scaleWrap.contains(root)) return false;
     const host = root.nodeType === 1 ? root : root.parentElement;
     if (!host || !host.closest('[contenteditable="true"]')) return false;
+    if (host.closest('[contenteditable="false"]')) return false;
+    const startHost = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const endHost = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+    if (startHost?.closest('[contenteditable="false"]') || endHost?.closest('[contenteditable="false"]')) return false;
 
     const touched = rangeOfSelection();
     if (!touched) return false;
@@ -523,7 +542,7 @@ const LiveEdit = (() => {
     // (half a bold run, say); extract-and-insert handles that shape.
     try { range.surroundContents(node); }
     catch { node.appendChild(range.extractContents()); range.insertNode(node); }
-    if (!node.textContent) { node.remove(); return false; }
+    if (!node.textContent) { node.replaceWith(...node.childNodes); return false; }
 
     const after = document.createRange();
     after.selectNodeContents(node);

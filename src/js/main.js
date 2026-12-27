@@ -792,6 +792,9 @@ Land the piece: return to the opening image or question and say what it means no
     $("#busy").classList.add("on");
     // where is the reader, and where is their caret? restored after the swap
     const view = LiveEdit.captureView();
+    const oldPreviewer = previewer;
+    let nextPreviewer = null;
+    let stage = null;
     try {
       const { doc } = Engine.render(state.source, state.settings, state.attachments);
       lastContentEl = doc.querySelector(".content").cloneNode(true);
@@ -799,16 +802,15 @@ Land the piece: return to the opening image or question and say what it means no
       /* Compose the new galleys offscreen while the old ones stay on the
          stone — the reader never sees a blank deck, and the scroll container
          never collapses to zero (which is what threw them back to page 1). */
-      const oldPreviewer = previewer;
       const oldStyles = [...document.querySelectorAll("style[data-pagedjs-inserted-styles]")];
-      const stage = document.createElement("div");
+      stage = document.createElement("div");
       stage.style.cssText = "position:absolute;left:-100000px;top:0;";
       if (scaleWrap.style.zoom) stage.style.zoom = scaleWrap.style.zoom;   // measurements match the live deck
       $("#previewScroll").appendChild(stage);
-      previewer = new Paged.Previewer();
+      nextPreviewer = new Paged.Previewer();
       const url = URL.createObjectURL(new Blob([css], { type: "text/css" }));
       let flow;
-      try { flow = await previewer.preview(doc.outerHTML, [url], stage); }
+      try { flow = await nextPreviewer.preview(doc.outerHTML, [url], stage); }
       finally { URL.revokeObjectURL(url); }
       /* The flow is final — edits re-render wholesale, so each page's
          resize-relayout observer must retire now: a direct manuscript edit
@@ -819,6 +821,9 @@ Land the piece: return to the opening image or question and say what it means no
       scaleWrap.innerHTML = "";
       while (stage.firstChild) scaleWrap.appendChild(stage.firstChild);
       stage.remove();
+      stage = null;
+      previewer = nextPreviewer;
+      nextPreviewer = null;
       if (oldPreviewer) { try { oldPreviewer.polisher.destroy(); } catch {} }
       oldStyles.forEach(s => { if (s.isConnected) s.remove(); });
       pageTotal = flow.total;
@@ -829,6 +834,8 @@ Land the piece: return to the opening image or question and say what it means no
       updatePageIndicator();
       refreshOutline();
     } catch (e) {
+      stage?.remove();
+      if (nextPreviewer) { try { nextPreviewer.polisher.destroy(); } catch {} }
       console.error("[DocForge] render failed", e);
       toast("Preview error — check your markup", "warn");
     }
@@ -855,7 +862,7 @@ Land the piece: return to the opening image or question and say what it means no
   }
 
   function applyZoom() {
-    const pg = Engine.PAGES[state.settings.page] || Engine.PAGES.A4;
+    const pg = Engine.pageSpec(state.settings);
     const pgPx = pg.w * 96 / 25.4;
     const avail = $("#previewScroll").clientWidth - 44;
     const z = zoomMode === "fit" ? Math.min(1.35, Math.max(0.25, avail / pgPx)) : zoomVal;
@@ -912,7 +919,8 @@ Land the piece: return to the opening image or question and say what it means no
       else { el.textContent = "Autosave unavailable — use Save"; el.className = "err"; }
     }, 1100);
     updateCounts();
-    refreshLint();
+    clearTimeout(markDirty._lintTimer);
+    markDirty._lintTimer = setTimeout(refreshLint, 280);
   }
   function updateCounts() {
     const w = (state.source.trim().match(/\S+/g) || []).length;
@@ -1302,13 +1310,13 @@ Land the piece: return to the opening image or question and say what it means no
         img.onload = () => {
           const MAX = 1600;
           let { width: w, height: h } = img;
-          const isPng = /png|gif/i.test(file.type);
+          const outMime = /png|gif/i.test(file.type) ? "image/png" : /webp/i.test(file.type) ? "image/webp" : "image/jpeg";
           if (w > MAX || h > MAX) {
             const k = MAX / Math.max(w, h);
             const cv = document.createElement("canvas");
             cv.width = Math.round(w * k); cv.height = Math.round(h * k);
             cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
-            res({ dataUrl: cv.toDataURL(isPng ? "image/png" : "image/jpeg", 0.92), w: cv.width, h: cv.height });
+            res({ dataUrl: cv.toDataURL(outMime, 0.92), w: cv.width, h: cv.height });
           } else {
             res({ dataUrl: fr.result, w, h });
           }
@@ -1322,16 +1330,32 @@ Land the piece: return to the opening image or question and say what it means no
   function rewriteShotLine(idx, key) {
     const lines = state.source.split("\n");
     let n = -1;
+    let fence = null;
     for (let i = 0; i < lines.length; i++) {
+      const fm = lines[i].match(/^\s{0,3}(`{3,}|~{3,})/);
+      if (fm) {
+        if (!fence) { fence = { ch: fm[1][0], len: fm[1].length }; continue; }
+        if (fm[1][0] === fence.ch && fm[1].length >= fence.len && /^\s*$/.test(lines[i].slice(fm[0].length))) { fence = null; continue; }
+      }
+      if (fence) continue;
       const m = lines[i].match(Engine.RE_SHOT);
       if (!m) continue;
       n++;
       if (n !== idx) continue;
       const cap = (m[1] || "").trim();
-      lines[i] = "[screenshot" + (cap ? ": " + cap : "") + (key ? " | img:" + key : "") + "]";
+      const rawOpts = (m[2] || "").split("|").map(s => s.trim()).filter(Boolean);
+      let oldKey = null;
+      const kept = [];
+      for (const opt of rawOpts) {
+        const km = /^img:\s*(\S+)/i.exec(opt);
+        if (km) { oldKey = km[1]; continue; }
+        kept.push(opt);
+      }
+      if (key) kept.unshift("img:" + key);
+      lines[i] = "[screenshot" + (cap ? ": " + cap : "") + (kept.length ? " | " + kept.join(" | ") : "") + "]";
       state.source = lines.join("\n");
       editor.value = state.source;
-      return m[2] || null; // previous key
+      return oldKey;
     }
     return null;
   }
@@ -1448,11 +1472,16 @@ Land the piece: return to the opening image or question and say what it means no
       else if (act === "italic") document.execCommand("italic");
       else if (act === "underline") document.execCommand("underline");
       else if (act === "strike") document.execCommand("strikeThrough");
-      else if (act === "hl") document.execCommand("hiliteColor", false, "#f5d90a");
+      else if (act === "hl") {
+        if (!LiveEdit.styleSelection({ tag: "mark", data: { hl: "yellow" } })) {
+          document.execCommand("hiliteColor", false, "#f5d90a");
+        }
+      }
       else if (act === "clearfmt") document.execCommand("removeFormat");
       else if (act === "link") {
-        const url = prompt("Link URL:", "https://");
-        if (url) document.execCommand("createLink", false, url);
+        const url = (prompt("Link URL:", "https://") || "").trim();
+        if (url && /^(https?:|mailto:|\/)/i.test(url)) document.execCommand("createLink", false, url);
+        else if (url) toast("Only http(s), mailto, or relative links are allowed", "warn");
       }
       scaleWrap.dispatchEvent(new Event("input", { bubbles: true }));
       setTimeout(updateFtb, 50);
@@ -1467,7 +1496,12 @@ Land the piece: return to the opening image or question and say what it means no
       menu.style.left = Math.min(r.left, innerWidth - menu.offsetWidth - 8) + "px";
       menu.style.top = (r.bottom + 6) + "px";
     };
-    const closeBoth = () => { hlMenu.style.display = "none"; fcMenu.style.display = "none"; };
+    const closeBoth = () => {
+      hlMenu.style.display = "none";
+      fcMenu.style.display = "none";
+      $("#tbHl")?.setAttribute("aria-expanded", "false");
+      $("#tbFc")?.setAttribute("aria-expanded", "false");
+    };
     $("#hlGrid").innerHTML = Object.entries(Engine.HL_COLORS).map(([k, v]) =>
       `<button type="button" class="pm-sw" data-k="${k}" title="${k}" aria-label="Highlight: ${k}" style="background:#${v}"></button>`).join("");
     const FC = ["#c00000", "#e36c09", "#bf8f00", "#1a7f37", "#0f766e", "#2563eb", "#1f3a5f", "#6d28d9", "#c026d3", "#64748b", "#111827", "#000000"];
@@ -1475,9 +1509,14 @@ Land the piece: return to the opening image or question and say what it means no
     $("#fcGrid").innerHTML = FC.map((c, i) =>
       `<button type="button" class="pm-sw" data-c="${c}" title="${FC_NAMES[i]}" aria-label="Text colour: ${FC_NAMES[i]}" style="background:${c}"></button>`).join("");
     /* opening from the keyboard lands on the first swatch; Esc hands focus back */
-    const openMenu = (menu, btn) => { openAt(menu, btn); const f = menu.querySelector(".pm-sw"); if (f) f.focus(); };
-    $("#tbHl").onclick = e => { e.stopPropagation(); fcMenu.style.display = "none"; openMenu(hlMenu, e.currentTarget); };
-    $("#tbFc").onclick = e => { e.stopPropagation(); hlMenu.style.display = "none"; openMenu(fcMenu, e.currentTarget); };
+    const openMenu = (menu, btn) => {
+      openAt(menu, btn);
+      btn.setAttribute("aria-expanded", "true");
+      const f = menu.querySelector(".pm-sw");
+      if (f) f.focus();
+    };
+    $("#tbHl").onclick = e => { e.stopPropagation(); closeBoth(); openMenu(hlMenu, e.currentTarget); };
+    $("#tbFc").onclick = e => { e.stopPropagation(); closeBoth(); openMenu(fcMenu, e.currentTarget); };
     $("#hlGrid").onclick = e => { const k = e.target.dataset.k; if (!k) return; closeBoth(); applyHl(k); };
     $("#fcGrid").onclick = e => { const c = e.target.dataset.c; if (!c) return; closeBoth(); applyColor(c); };
     $("#fcCustom").addEventListener("change", e => { closeBoth(); applyColor(e.target.value); });
@@ -1542,8 +1581,8 @@ Land the piece: return to the opening image or question and say what it means no
         const d = JSON.parse(fr.result);
         if (d.app !== "docforge") throw new Error("not a DocForge file");
         state.settings = normalizeSettings(d.settings);
-        state.source = d.source || "";
-        state.attachments = d.attachments || {};
+        state.source = typeof d.source === "string" ? d.source : "";
+        state.attachments = d.attachments && typeof d.attachments === "object" ? d.attachments : {};
         state.accentTouched = true;
         editor.value = state.source;
         syncSettingsUI(); markDirty(); doRender();
@@ -1567,8 +1606,8 @@ Land the piece: return to the opening image or question and say what it means no
           const cv = document.createElement("canvas");
           cv.width = Math.round(w * k); cv.height = Math.round(h * k);
           cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
-          const isPng = /^data:image\/(png|gif)/i.test(dataUrl);
-          res({ dataUrl: cv.toDataURL(isPng ? "image/png" : "image/jpeg", 0.92), w: cv.width, h: cv.height });
+          const outMime = /^data:image\/(png|gif)/i.test(dataUrl) ? "image/png" : /^data:image\/webp/i.test(dataUrl) ? "image/webp" : "image/jpeg";
+          res({ dataUrl: cv.toDataURL(outMime, 0.92), w: cv.width, h: cv.height });
         } else res({ dataUrl, w, h });
       };
       img.src = dataUrl;
@@ -1975,7 +2014,7 @@ Land the piece: return to the opening image or question and say what it means no
     const q = $("#findInput").value;
     if (!q) return;
     const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-    const next = editor.value.replace(re, $("#replInput").value);
+    const next = editor.value.replace(re, () => $("#replInput").value);
     if (next === editor.value) return;
     const n = (editor.value.match(re) || []).length;
     /* execCommand("insertText") is the one edit path Chromium records in
@@ -2059,15 +2098,28 @@ Land the piece: return to the opening image or question and say what it means no
           [...ch.children].forEach((li, i) => {
             if (li.tagName.toLowerCase() !== "li") return;
             const mark = t === "ol" ? `${i + 1}. ` : "- ";
-            const sub = li.querySelector("ul,ol");
-            const own = inline(li).trim();
-            out += "  ".repeat(depth) + mark + own + "\n";
-            if (sub) out += block(li, depth + 1).replace(/^(?!\s*$)/gm, "");
+            const subs = [];
+            let own = "";
+            [...li.childNodes].forEach(c => {
+              if (c.nodeType === 1 && (c.tagName.toLowerCase() === "ul" || c.tagName.toLowerCase() === "ol")) {
+                subs.push(c);
+              } else {
+                const wrap = document.createElement("span");
+                wrap.appendChild(c.cloneNode(true));
+                own += inline(wrap);
+              }
+            });
+            out += "  ".repeat(depth) + mark + own.trim() + "\n";
+            subs.forEach(s => {
+              const holder = document.createElement("div");
+              holder.appendChild(s.cloneNode(true));
+              out += block(holder, depth + 1);
+            });
           });
           if (!depth) out += "\n";
         }
         else if (t === "table") {
-          const rows = [...ch.querySelectorAll("tr")].map(tr =>
+          const rows = [...ch.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr, :scope > tr")].map(tr =>
             [...tr.children].map(td => cell(inline(td))));
           if (rows.length) {
             out += "| " + rows[0].join(" | ") + " |\n";
@@ -2138,7 +2190,7 @@ Land the piece: return to the opening image or question and say what it means no
       if (/^:::(note|tip|warning|important|center|right|left|justify|banner)\b/i.test(line)) { coDepth++; coLine = n; }
       else if (/^:::\s*$/.test(line)) coDepth = Math.max(0, coDepth - 1);
       if (/^#{5,}\s/.test(line)) warns.push([n, "Heading level 5+ — styled plainly and never listed in the contents. Consider #### or bold text."]);
-      if (/^\s*<(?!\/?(b|i|em|strong|code|br)\b)[a-z][^>]*>/i.test(line)) warns.push([n, "Raw HTML — it will be ignored or printed as text. Use the toolbar marks instead."]);
+      if (/^\s*<(?!\/?(b|i|em|strong|code|br)\b)[a-z][^>]*>/i.test(line)) warns.push([n, "Raw HTML — may be stripped or break Word/Studio exports. Use the toolbar marks instead."]);
       const t = line.match(/^\s*\|(.+)\|\s*$/);
       if (t && i && /^\s*\|.+\|\s*$/.test(lines[i - 1] || "")) {
         const cols = r => (r.match(/(?<!\\)\|/g) || []).length;
@@ -2244,6 +2296,7 @@ Land the piece: return to the opening image or question and say what it means no
   const UI_KEY = "docforge.ui";
   function applyUiTheme(light) {
     document.documentElement.toggleAttribute("data-light", !!light);
+    $("#btnDark")?.setAttribute("aria-pressed", String(!light));
     safeLS.set(UI_KEY, light ? "light" : "dark");
     /* Paint workaround, not a mechanics change: Chromium sometimes leaves the
        composited chrome bars (promoted by z-index + shadow) rendered with the
@@ -2434,10 +2487,11 @@ Land the piece: return to the opening image or question and say what it means no
       const inDocument = e.target === editor || (e.target.closest && e.target.closest("#scaleWrap"));
       if (mod && !e.altKey && e.key.toLowerCase() === "z" && inDocument) {
         e.preventDefault();
+        LiveEdit.flush();
         e.shiftKey ? docRedo() : docUndo();
         return;
       }
-      if (mod && !e.altKey && e.key.toLowerCase() === "y" && inDocument) { e.preventDefault(); docRedo(); return; }
+      if (mod && !e.altKey && e.key.toLowerCase() === "y" && inDocument) { e.preventDefault(); LiveEdit.flush(); docRedo(); return; }
       if (mod && e.shiftKey && e.key === "Enter") { e.preventDefault(); toggleFocus(); return; }
       if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); saveProject(); }
       if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); exportPdf(); }
@@ -2501,7 +2555,7 @@ Land the piece: return to the opening image or question and say what it means no
       dropHint.hidden = true;
       const docFile = [...(e.dataTransfer?.files || [])].find(f => /\.(docx|doc|pdf|md|markdown|txt|json|html|htm|csv|tsv|xlsx|pptx|epub|ipynb)$/i.test(f.name));
       if (docFile) { e.preventDefault(); importFile(docFile); return; }
-      const file = [...(e.dataTransfer?.files || [])].find(f => /^image\//.test(f.type));
+      const file = [...(e.dataTransfer?.files || [])].find(f => /^image\/(png|jpeg|gif|webp)$/i.test(f.type));
       if (!file) return; // let plain text drops behave natively
       e.preventDefault();
       try {
@@ -2560,8 +2614,8 @@ Land the piece: return to the opening image or question and say what it means no
       try {
         const d = JSON.parse(saved);
         state.settings = normalizeSettings(d.settings);
-        state.source = d.source || "";
-        state.attachments = d.attachments || {};
+        state.source = typeof d.source === "string" ? d.source : "";
+        state.attachments = d.attachments && typeof d.attachments === "object" ? d.attachments : {};
         state.accentTouched = !!d.accentTouched;
         restored = true;
       } catch {}
@@ -2584,7 +2638,7 @@ Land the piece: return to the opening image or question and say what it means no
        Never again after that, and never inside an embedded preview. */
     if (window.self === window.top && !safeLS.get("docforge.helped")) {
       safeLS.set("docforge.helped", "1");
-      setTimeout(() => openOv($("#helpOverlay")), 700);
+      setTimeout(() => { if (!document.querySelector(".overlay.open")) openOv($("#helpOverlay")); }, 700);
     }
   }
 
