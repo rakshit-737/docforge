@@ -24,7 +24,7 @@ export function SoundBootstrap() {
   return null;
 }
 
-export function SoundControl({ variant = "desk" }: { variant?: "desk" | "blueprint" }) {
+export function SoundControl({ variant = "desk" }: { variant?: "desk" | "editorial" }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -57,21 +57,21 @@ export function SoundControl({ variant = "desk" }: { variant?: "desk" | "bluepri
 
   const active = sfxEnabled || musicEnabled;
   const triggerCls =
-    variant === "blueprint"
-      ? `inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.1em] transition-colors ${
+    variant === "editorial"
+      ? `inline-flex items-center gap-2 rounded-[2px] border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.09em] transition-colors ${
           active
-            ? "border-[#d93822] bg-[#d93822]/15 text-[#f4f7fd]"
-            : "border-[#dbe7ff]/30 bg-transparent text-[#b8c9ea] hover:border-[#dbe7ff]/65 hover:text-[#f4f7fd]"
+            ? "border-[#c8412c]/70 bg-[#c8412c]/15 text-[#edeae2]"
+            : "border-[#edeae2]/20 bg-transparent text-[#a3a9b5] hover:border-[#edeae2]/45 hover:text-[#edeae2]"
         }`
       : `btn-quiet inline-flex items-center gap-1.5 ${active ? "text-press" : ""}`;
 
   const panelCls =
-    variant === "blueprint"
-      ? "absolute right-0 top-[calc(100%+8px)] z-50 w-[264px] border border-[#dbe7ff]/35 bg-[#08152d] p-4 text-[#ecf2ff] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+    variant === "editorial"
+      ? "absolute right-0 top-[calc(100%+8px)] z-50 w-[268px] rounded-[2px] border border-[#edeae2]/18 bg-[#111419] p-4 text-[#edeae2] shadow-[0_24px_60px_rgba(0,0,0,0.72)]"
       : "absolute right-0 top-[calc(100%+6px)] z-50 w-[264px] border border-rule bg-surface p-4 text-ink shadow-[var(--elev-l)]";
 
-  const mutedCls = variant === "blueprint" ? "text-[#9cb2dc]" : "text-ink-3";
-  const lineCls = variant === "blueprint" ? "border-[#dbe7ff]/18" : "border-line";
+  const mutedCls = variant === "editorial" ? "text-[#9ea5b3]" : "text-ink-3";
+  const lineCls = variant === "editorial" ? "border-[#edeae2]/14" : "border-line";
 
   return (
     <div ref={rootRef} className="relative">
@@ -138,7 +138,7 @@ export function SoundControl({ variant = "desk" }: { variant?: "desk" | "bluepri
                 checked={sfxEnabled}
                 onChange={(e) => setSfxEnabled(e.target.checked)}
                 data-df-silent-sound=""
-                className="h-4 w-4 accent-[#d93822]"
+                className="h-4 w-4 accent-[#c8412c]"
               />
             </label>
 
@@ -149,13 +149,13 @@ export function SoundControl({ variant = "desk" }: { variant?: "desk" | "bluepri
                   type="button"
                   data-df-silent-sound=""
                   onClick={() => setKeyStyle(s.id)}
-                  className={`flex-1 border px-1.5 py-1 font-mono text-[10px] uppercase tracking-wide ${
+                  className={`flex-1 rounded-[2px] border px-1.5 py-1 font-mono text-[10px] uppercase tracking-wide transition-colors ${
                     keyStyle === s.id
-                      ? variant === "blueprint"
-                        ? "border-[#dbe7ff] bg-[#dbe7ff]/15 text-white"
+                      ? variant === "editorial"
+                        ? "border-[#edeae2]/55 bg-[#edeae2]/12 text-[#edeae2]"
                         : "border-rule bg-tray text-ink"
-                      : variant === "blueprint"
-                        ? "border-[#dbe7ff]/20 text-[#9cb2dc] hover:text-white"
+                      : variant === "editorial"
+                        ? "border-[#edeae2]/16 text-[#9ea5b3] hover:text-[#edeae2]"
                         : "border-line text-ink-3 hover:text-ink"
                   }`}
                 >
@@ -176,7 +176,7 @@ export function SoundControl({ variant = "desk" }: { variant?: "desk" | "bluepri
                 step="0.05"
                 value={sfxVolume}
                 onChange={(e) => setSfxVolume(Number(e.target.value))}
-                className="accent-[#d93822]"
+                className="accent-[#c8412c]"
               />
             </label>
 
@@ -193,7 +193,7 @@ export function SoundControl({ variant = "desk" }: { variant?: "desk" | "bluepri
                   checked={musicEnabled}
                   onChange={(e) => setMusicEnabled(e.target.checked)}
                   data-df-silent-sound=""
-                  className="h-4 w-4 accent-[#d93822]"
+                  className="h-4 w-4 accent-[#c8412c]"
                 />
               </label>
 
@@ -209,7 +209,7 @@ export function SoundControl({ variant = "desk" }: { variant?: "desk" | "bluepri
                   step="0.05"
                   value={musicVolume}
                   onChange={(e) => setMusicVolume(Number(e.target.value))}
-                  className="accent-[#d93822]"
+                  className="accent-[#c8412c]"
                 />
               </label>
             </div>

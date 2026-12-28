@@ -1,9 +1,9 @@
 "use client";
 /* ============================================================
-   landing-desk.tsx — Dark Swiss-Cyanotype interactive landing
-   experience (fusion of Swiss Foundry grid + Cyanotype blueprint
-   in dark mode). Zero external dependencies, live sandbox preview
-   with optional Web Audio feedback, and inline PaceReader demo.
+   landing-desk.tsx — Quiet dark editorial landing page.
+   Restrained bookcloth slate ground, generous negative space,
+   one real A4 specimen sheet, calm hairline index rows, and a
+   subtle live writing/voice desk below the fold.
    ============================================================ */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,472 +11,401 @@ import { useMemo, useState } from "react";
 import { SoundControl } from "@/components/sound-control";
 import { verbalize } from "@/lib/pace-symbols";
 import { stashStudioFromReader } from "@/lib/read-handoff";
-import { playSound, useSoundStore } from "@/lib/sound-engine";
+import { playSound } from "@/lib/sound-engine";
 
-type DemoId = "report" | "algo" | "math";
+type SampleId = "essay" | "algo" | "notes";
 
-const DEMOS: ReadonlyArray<{
-  id: DemoId;
-  tab: string;
+const SAMPLES: ReadonlyArray<{
+  id: SampleId;
+  label: string;
   title: string;
+  meta: string;
   source: string;
   voiceLine: string;
 }> = [
   {
-    id: "report",
-    tab: "01 Report",
-    title: "Distributed Storage Design",
+    id: "essay",
+    label: "Report",
+    title: "On Durable Architecture",
+    meta: "Technical note · Source Serif · A4",
     source: [
-      "# Distributed Storage Design",
-      "CSE3001 · Technical specification · Rev F",
+      "# On Durable Architecture",
       "",
-      "## Architecture Summary",
-      "Markdown composes live into tagged A4 pages with embedded OFL typefaces, citations, and native Word export.",
+      "Software that handles your writing ought to behave like paper: fast to open, quiet while you think, and still readable twenty years from now.",
       "",
-      "> Zero accounts. Zero servers. Files stay on this device.",
+      "## Local by default",
+      "Every page is composed right inside the browser. Export a tagged PDF for print, or a native Word document with embedded typefaces and real equations.",
+      "",
+      "> Nothing is uploaded. No account is required.",
     ].join("\n"),
-    voiceLine: "export(doc, format: PDF | DOCX) -> local_file",
+    voiceLine: "export(document, format = PDF) -> local_file",
   },
   {
     id: "algo",
-    tab: "02 Algorithm",
+    label: "Algorithm",
     title: "Binary Search",
+    meta: "Study sheet · PaceReader mode",
     source: [
-      "# Binary Search Notes",
-      "Copy directly from voice with PaceReader",
+      "# Binary Search",
       "",
-      "## Pseudocode",
+      "While copying pseudocode into a notebook, PaceReader reads one line at a time — brackets, arrows, and indentation included.",
+      "",
       "while lo <= hi do",
       "    mid <- (lo + hi) / 2",
       "    if A[mid] == key then return mid",
+      "    else lo <- mid + 1",
     ].join("\n"),
     voiceLine: "    if A[mid] == key then return mid",
   },
   {
-    id: "math",
-    tab: "03 Equations",
-    title: "Signal Processing Brief",
+    id: "notes",
+    label: "Handwritten Notes",
+    title: "Lecture 04 — Signals",
+    meta: "Offline OCR · WebAssembly",
     source: [
-      "# Fourier Transform Notes",
-      "LaTeX preview + editable Word OMML equations",
+      "# Lecture 04 — Signals",
       "",
-      "## Core Identity",
-      "$$F(w) = ∫ f(t) · e^(-iwt) dt$$",
-      "Export preserves real math objects, running heads, and numbered figures.",
+      "Drop a scanned PDF or a photo of handwritten notes into PaceReader. On-device OCR extracts the lines so you can fix a word and listen back.",
+      "",
+      "## Core identity",
+      "$$F(ω) = ∫ f(t) · e^(-iωt) dt$$",
+      "All processing stays inside this tab, even offline.",
     ].join("\n"),
-    voiceLine: "F(w) = ∑ x[k] · e^(-i·2πk/N)",
+    voiceLine: "F(ω) = ∑ x[k] · e^(-i·2πk/N)",
   },
 ];
 
-function renderPreviewLines(raw: string) {
+function renderManuscript(raw: string) {
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
-  return lines.map((line, i) => {
+  const nodes: React.ReactNode[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
     const t = line.trim();
-    const key = `${i}-${t.slice(0, 12)}`;
-    if (!t) return null;
-    if (t.startsWith("## ")) {
-      return (
-        <h4 key={key} className="lp-sheet-h2">
-          {t.slice(3)}
-        </h4>
-      );
-    }
+    const key = `${i}-${t.slice(0, 14)}`;
+    if (!t) continue;
     if (t.startsWith("# ")) {
-      return (
-        <div key={key} className="lp-sheet-band">
-          <span className="lp-sheet-kicker">DOCFORGE PRESS · LIVE GALLEY</span>
-          <h3>{t.slice(2)}</h3>
-        </div>
-      );
-    }
-    if (t.startsWith("> ")) {
-      return (
-        <blockquote key={key} className="lp-sheet-quote">
+      nodes.push(
+        <h3 key={key} className="ed-paper-h1">
           {t.slice(2)}
-        </blockquote>
+        </h3>,
       );
-    }
-    if (t.startsWith("$$") && t.endsWith("$$")) {
-      return (
-        <div key={key} className="lp-sheet-eq">
+    } else if (t.startsWith("## ")) {
+      nodes.push(
+        <h4 key={key} className="ed-paper-h2">
+          {t.slice(3)}
+        </h4>,
+      );
+    } else if (t.startsWith("> ")) {
+      nodes.push(
+        <blockquote key={key} className="ed-paper-quote">
+          {t.slice(2)}
+        </blockquote>,
+      );
+    } else if (t.startsWith("$$") && t.endsWith("$$")) {
+      nodes.push(
+        <div key={key} className="ed-paper-eq">
           {t.slice(2, -2)}
-        </div>
+        </div>,
       );
-    }
-    if (/^(while|for|if|else|return|\s{2,})/.test(line)) {
-      return (
-        <div key={key} className="lp-sheet-code">
+    } else if (/^(while|for|if|else|return|\s{2,})/.test(line)) {
+      nodes.push(
+        <div key={key} className="ed-paper-code">
           {line}
-        </div>
+        </div>,
+      );
+    } else {
+      nodes.push(
+        <p key={key} className="ed-paper-p">
+          {t}
+        </p>,
       );
     }
-    return (
-      <p key={key} className="lp-sheet-p">
-        {t}
-      </p>
-    );
-  });
+  }
+  return nodes;
 }
 
 export function LandingDesk() {
   const router = useRouter();
-  const [activeId, setActiveId] = useState<DemoId>("report");
-  const [drafts, setDrafts] = useState<Record<DemoId, string>>(() => ({
-    report: DEMOS[0]?.source ?? "",
-    algo: DEMOS[1]?.source ?? "",
-    math: DEMOS[2]?.source ?? "",
+  const [sampleId, setSampleId] = useState<SampleId>("essay");
+  const [drafts, setDrafts] = useState<Record<SampleId, string>>(() => ({
+    essay: SAMPLES[0]?.source ?? "",
+    algo: SAMPLES[1]?.source ?? "",
+    notes: SAMPLES[2]?.source ?? "",
   }));
-  const [speakSymbols, setSpeakSymbols] = useState(true);
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speakingTarget, setSpeakingTarget] = useState<"hero" | "sample" | null>(null);
 
-  const sfxEnabled = useSoundStore((s) => s.sfxEnabled);
-  const setSfxEnabled = useSoundStore((s) => s.setSfxEnabled);
-  const musicEnabled = useSoundStore((s) => s.musicEnabled);
-  const setMusicEnabled = useSoundStore((s) => s.setMusicEnabled);
+  const sample = SAMPLES.find((s) => s.id === sampleId) ?? SAMPLES[0];
+  const draft = drafts[sampleId];
 
-  const activeDemo = DEMOS.find((d) => d.id === activeId) ?? DEMOS[0];
-  const currentSource = drafts[activeId];
-
-  const spokenPreview = useMemo(
+  const heroSpoken = useMemo(
     () =>
-      verbalize(activeDemo?.voiceLine ?? "", {
-        speakSymbols,
+      verbalize("if A[mid] == key", {
+        speakSymbols: true,
+        speakIndent: false,
+      }),
+    [],
+  );
+
+  const sampleSpoken = useMemo(
+    () =>
+      verbalize(sample?.voiceLine ?? "", {
+        speakSymbols: true,
         speakIndent: true,
         indentUnit: 4,
       }),
-    [activeDemo?.voiceLine, speakSymbols],
+    [sample?.voiceLine],
   );
 
-  const addCalloutBlock = () => {
-    const addition = "\n\n> Added block — edit anything here or launch it in Studio.";
-    setDrafts((prev) => ({
-      ...prev,
-      [activeId]: `${prev[activeId].trimEnd()}${addition}`,
-    }));
-    playSound("add");
+  const speak = (target: "hero" | "sample", line: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    if (speakingTarget === target) {
+      setSpeakingTarget(null);
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(line);
+    u.rate = 0.82;
+    u.onend = () => setSpeakingTarget(null);
+    u.onerror = () => setSpeakingTarget(null);
+    setSpeakingTarget(target);
+    window.speechSynthesis.speak(u);
   };
 
-  const openDraftInStudio = () => {
-    stashStudioFromReader(activeDemo?.title ?? "Draft", `${currentSource.trim()}\n`);
+  const openInStudio = () => {
+    stashStudioFromReader(sample?.title ?? "Untitled", `${draft.trim()}\n`);
     playSound("success");
     router.push("/studio");
   };
 
-  const speakSample = () => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    if (isSpeaking) {
-      setIsSpeaking(false);
-      return;
-    }
-    const u = new SpeechSynthesisUtterance(spokenPreview);
-    u.rate = 0.85;
-    u.onend = () => setIsSpeaking(false);
-    u.onerror = () => setIsSpeaking(false);
-    setIsSpeaking(true);
-    window.speechSynthesis.speak(u);
-  };
-
   return (
-    <div className="lp-root">
-      <div className="lp-frame">
-        {/* Swiss-Cyanotype Grid Top Bar */}
-        <header className="lp-topbar">
-          <div className="lp-brand">
-            <span className="lp-brand-mark" aria-hidden="true" />
-            <span>DOCFORGE</span>
-            <small>REV F</small>
-          </div>
-          <nav className="lp-nav" aria-label="Primary">
+    <div className="ed-root">
+      {/* Quiet single-row header */}
+      <header className="ed-header">
+        <div className="ed-shell ed-header-inner">
+          <Link href="/" className="ed-wordmark">
+            <span className="ed-dot" aria-hidden="true" />
+            DocForge
+          </Link>
+
+          <nav className="ed-nav" aria-label="Primary">
             <Link href="/studio">Studio</Link>
             <Link href="/pdf">PDF Bench</Link>
             <Link href="/read">PaceReader</Link>
-            <a href="https://rakshit-737.github.io/docforge/classic/" rel="noopener noreferrer">
-              Classic HTML
-            </a>
           </nav>
-          <div className="lp-top-actions">
-            <SoundControl variant="blueprint" />
-            <Link href="/studio" className="lp-cta-top" data-df-sound="success">
-              Launch Studio ↗
+
+          <div className="ed-header-right">
+            <SoundControl variant="editorial" />
+            <Link href="/studio" className="ed-nav-open">
+              Open Studio
             </Link>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <main>
-          {/* Poster Hero + Live Dual-Pane Interactive Workbench */}
-          <section className="lp-hero">
-            <div className="lp-hero-left">
-              <div>
-                <div className="lp-kicker">
-                  <span>INDEX 01</span>
-                  <span aria-hidden="true">/</span>
-                  <span>SHEET 01 · LOCAL-FIRST DOCUMENT SUITE</span>
-                </div>
-                <h1 className="lp-h1">
-                  Write.
-                  <br />
-                  Patch.
-                  <br />
-                  <span className="lp-accent">Listen.</span>
-                </h1>
-                <p className="lp-lead">
-                  Markdown to publication-grade PDF &amp; Word. In-place PDF editing in original
-                  fonts. Line-by-line speech and offline handwritten PDF OCR — all inside your
-                  browser with zero servers.
-                </p>
-
-                <div className="lp-quick-ctas">
-                  <Link href="/studio" className="lp-btn-stamp" data-df-sound="success">
-                    Open the Studio ↗
-                  </Link>
-                  <Link href="/read" className="lp-btn-outline">
-                    Read PDFs &amp; Notes Aloud
-                  </Link>
-                  <button
-                    type="button"
-                    data-df-silent-sound=""
-                    className={`lp-btn-audio ${sfxEnabled || musicEnabled ? "is-on" : ""}`}
-                    onClick={() => {
-                      const turnOn = !sfxEnabled && !musicEnabled;
-                      setSfxEnabled(turnOn);
-                      setMusicEnabled(turnOn);
-                    }}
-                  >
-                    <span className="lp-pulse" aria-hidden="true" />
-                    {sfxEnabled || musicEnabled ? "Desk Audio Active" : "Enable Sounds & Music"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="lp-routes">
-                <Link href="/studio" className="lp-route">
-                  <span className="lp-route-id">01 / STUDIO</span>
-                  <b>Compose ↗</b>
-                  <small>Live A4 sheets, math, citations &amp; native .docx</small>
-                </Link>
-                <Link href="/pdf" className="lp-route">
-                  <span className="lp-route-id">02 / BENCH</span>
-                  <b>Patch PDF ↗</b>
-                  <small>Rewrite lines in embedded fonts, merge, split, rotate</small>
-                </Link>
-                <Link href="/read" className="lp-route">
-                  <span className="lp-route-id">03 / READ</span>
-                  <b>PaceReader + OCR ↗</b>
-                  <small>Speak every symbol &amp; read handwritten scans offline</small>
-                </Link>
-              </div>
-            </div>
-
-            <div className="lp-hero-right">
-              <div className="lp-dim-label" aria-hidden="true">
-                <span>210 MM × 297 MM · INTERACTIVE SPECIMEN</span>
-                <span>TRY TYPING BELOW</span>
-              </div>
-
-              {/* Dual-pane live sandbox */}
-              <div className="lp-win">
-                <div className="lp-win-bar">
-                  <div className="lp-tabs" role="tablist" aria-label="Specimen templates">
-                    {DEMOS.map((d) => (
-                      <button
-                        key={d.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={activeId === d.id}
-                        data-df-sound="tab"
-                        className={activeId === d.id ? "is-active" : ""}
-                        onClick={() => setActiveId(d.id)}
-                      >
-                        {d.tab}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="lp-win-tools">
-                    <button
-                      type="button"
-                      data-df-sound="add"
-                      onClick={addCalloutBlock}
-                      title="Insert a callout box (plays a chime when SFX is enabled)"
-                    >
-                      + Box
-                    </button>
-                    <button
-                      type="button"
-                      data-df-sound="success"
-                      className="lp-open-btn"
-                      onClick={openDraftInStudio}
-                    >
-                      Edit in Studio ↗
-                    </button>
-                  </div>
-                </div>
-
-                <div className="lp-dual">
-                  <label className="lp-dual-src">
-                    <span className="sr-only">Live Markdown sandbox source</span>
-                    <textarea
-                      value={currentSource}
-                      onChange={(e) =>
-                        setDrafts((prev) => ({ ...prev, [activeId]: e.target.value }))
-                      }
-                      spellCheck={false}
-                    />
-                  </label>
-                  <div className="lp-dual-sheet" aria-live="polite">
-                    <div className="lp-sheet-rh">
-                      <span>{activeDemo?.title}</span>
-                      <span>A4 · MODERN</span>
-                    </div>
-                    {renderPreviewLines(currentSource)}
-                    <div className="lp-sheet-foot">
-                      <span>Embedded OFL Fonts</span>
-                      <span>Page 1</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Inline PaceReader live voice bar */}
-              <div className="lp-voice-bar">
-                <div className="lp-voice-text">
-                  <div className="lp-voice-head">
-                    <span className="lp-voice-k">PACEREADER · LIVE VOICE</span>
-                    <label className="lp-sym-toggle">
-                      <input
-                        type="checkbox"
-                        checked={speakSymbols}
-                        onChange={(e) => {
-                          setSpeakSymbols(e.target.checked);
-                          playSound("toggle");
-                        }}
-                      />
-                      Symbols
-                    </label>
-                  </div>
-                  <code>{activeDemo?.voiceLine.trim()}</code>
-                  <small>
-                    <b>SPEAKS:</b> {spokenPreview}
-                  </small>
-                </div>
-                <div className="lp-voice-actions">
-                  <button
-                    type="button"
-                    data-df-sound="click"
-                    onClick={speakSample}
-                    className={`lp-speak-btn ${isSpeaking ? "is-speaking" : ""}`}
-                  >
-                    {isSpeaking ? "Stop" : "Speak line"}
-                  </button>
-                  <Link href="/read" className="lp-voice-link">
-                    OCR /read ↗
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Swiss Technical Specification Matrix */}
-          <section className="lp-matrix" aria-label="Technical specifications">
-            <div className="lp-cell">
-              <div className="lp-big">
-                0<span>KB</span>
-              </div>
-              <p>
-                Uploaded to any server. Strict same-origin CSP enforces local-first privacy across
-                every route.
-              </p>
-            </div>
-            <div className="lp-cell">
-              <div className="lp-big">
-                10<span>+</span>
-              </div>
-              <p>
-                Import formats: .docx, .pdf, .xlsx, .pptx, .epub, .ipynb, .md, .html, .csv, and
-                images.
-              </p>
-            </div>
-            <div className="lp-cell">
-              <div className="lp-big">
-                7<span>OFL</span>
-              </div>
-              <p>
-                Embedded typefaces carried straight inside exported Word (.docx) files and print
-                PDFs.
-              </p>
-            </div>
-            <div className="lp-cell">
-              <div className="lp-big">
-                OCR<span>✓</span>
-              </div>
-              <p>
-                On-device Tesseract LSTM WebAssembly reads scanned and handwritten notes aloud,
-                offline.
-              </p>
-            </div>
-          </section>
-
-          {/* Blueprint Drafting Modules */}
-          <section className="lp-modules" aria-label="Modules">
-            <article className="lp-mod">
-              <span className="lp-mod-tag">SHEET 01 · /STUDIO</span>
-              <h2>Compose &amp; Typeset</h2>
-              <p>
-                Write Markdown with numbered headings, tables of contents, citations, footnotes,
-                cross-references, callouts, and LaTeX math. Click directly into the composed page to
-                edit with shared undo history.
-              </p>
-              <Link href="/studio" className="lp-mod-link">
-                Open /studio →
+      <main className="ed-shell">
+        {/* Hero — radical breathing room, one real printed sheet */}
+        <section className="ed-hero">
+          <div className="ed-hero-copy">
+            <h1 className="ed-h1">
+              A quiet press
+              <br />
+              for <em>serious</em>
+              <br />
+              documents.
+            </h1>
+            <p className="ed-lead">
+              Compose Markdown into real typeset PDFs and Word files, patch finished PDFs in their
+              own font, and listen to printed or handwritten pages aloud — entirely inside your
+              browser.
+            </p>
+            <div className="ed-actions">
+              <Link href="/studio" className="ed-btn-primary" data-df-sound="success">
+                Open Studio
               </Link>
-            </article>
-            <article className="lp-mod">
-              <span className="lp-mod-tag">SHEET 02 · /PDF</span>
-              <h2>Patch Finished PDFs</h2>
-              <p>
-                Double-click any printed line to rewrite it in the PDF&apos;s own embedded font. Add
-                text, whiteout, highlights, or images — plus rotate, reorder, merge, split, and
-                stamp page numbers on bytes.
-              </p>
-              <Link href="/pdf" className="lp-mod-link">
-                Open /pdf →
+              <Link href="/read" className="ed-link-quiet">
+                Read a PDF aloud <span aria-hidden="true">→</span>
               </Link>
-            </article>
-            <article className="lp-mod">
-              <span className="lp-mod-tag">SHEET 03 · /READ</span>
-              <h2>PaceReader &amp; Voice OCR</h2>
-              <p>
-                Hear your current Studio draft, any PDF, or photos of handwritten notes read aloud
-                one line at a time — symbols, brackets, arrows, and indentation included — or
-                continuously at prose speed.
-              </p>
-              <Link href="/read" className="lp-mod-link">
-                Open /read →
-              </Link>
-            </article>
-          </section>
-        </main>
+            </div>
+            <p className="ed-meta">
+              No accounts. No uploads. Works offline with optional desk sounds &amp; ambience.
+            </p>
+          </div>
 
-        {/* Architectural Title Block Footer */}
-        <footer className="lp-footer">
-          <div>
-            <span>TITLE</span>
-            <b>DocForge — Local-First Document Press</b>
+          <div className="ed-specimen">
+            <article className="ed-sheet" aria-label="Sample typeset page">
+              <div className="ed-sheet-top">
+                <span>Quarterly Systems Note</span>
+                <span>A4 · 210 × 297 mm</span>
+              </div>
+              <div className="ed-sheet-kicker">DOCFORGE PRESS</div>
+              <h2 className="ed-sheet-title">On Durable Documents</h2>
+              <p className="ed-sheet-author">Prepared locally · Embedded Source Serif</p>
+              <hr className="ed-sheet-rule" />
+              <h3 className="ed-sheet-h">1. Why plain text endures</h3>
+              <p className="ed-sheet-text">
+                A manuscript written in plain text outlives the editor that created it. DocForge
+                sets your words with running heads, proper margins, footnotes, and mathematics —
+                keeping the source cleanly yours.
+              </p>
+              <div className="ed-sheet-table">
+                <div className="ed-tr ed-th">
+                  <span>Instrument</span>
+                  <span>Output</span>
+                </div>
+                <div className="ed-tr">
+                  <span>Studio</span>
+                  <span>Tagged PDF · .docx</span>
+                </div>
+                <div className="ed-tr">
+                  <span>PDF Bench</span>
+                  <span>In-place font patch</span>
+                </div>
+                <div className="ed-tr">
+                  <span>PaceReader</span>
+                  <span>Voice · Handwritten OCR</span>
+                </div>
+              </div>
+              <p className="ed-sheet-fn">
+                <sup>1</sup> Typeset live on-device; nothing is transmitted to a remote server.
+              </p>
+              <div className="ed-sheet-folio">Page 1</div>
+            </article>
+
+            {/* Tactile ruled index slip tucked beneath the sheet */}
+            <div className="ed-slip">
+              <div className="ed-slip-body">
+                <code>if A[mid] == key</code>
+                <span>{heroSpoken}</span>
+              </div>
+              <button
+                type="button"
+                data-df-sound="click"
+                onClick={() => speak("hero", heroSpoken)}
+                aria-label={
+                  speakingTarget === "hero"
+                    ? "Stop reading sample line"
+                    : "Hear sample line read aloud"
+                }
+                className="ed-slip-play"
+              >
+                {speakingTarget === "hero" ? "Stop" : "Listen"}
+              </button>
+            </div>
           </div>
-          <div>
-            <span>AUDIO</span>
-            <b>Procedural Web Audio SFX &amp; Study Ambience</b>
+        </section>
+
+        {/* Quiet full-width live writing bench */}
+        <section className="ed-bench" aria-label="Interactive writing preview">
+          <div className="ed-bench-head">
+            <div className="ed-tabs" role="tablist" aria-label="Sample documents">
+              {SAMPLES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={sampleId === s.id}
+                  data-df-sound="tab"
+                  className={sampleId === s.id ? "is-active" : ""}
+                  onClick={() => setSampleId(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              data-df-sound="success"
+              className="ed-link-quiet ed-bench-cta"
+              onClick={openInStudio}
+            >
+              Continue in Studio <span aria-hidden="true">→</span>
+            </button>
           </div>
-          <div>
-            <span>LICENSE</span>
-            <b>MIT · Classic Single-File Edition Available</b>
+
+          <div className="ed-bench-grid">
+            <label className="ed-editor">
+              <span className="ed-label">Markdown source — try editing</span>
+              <textarea
+                value={draft}
+                onChange={(e) =>
+                  setDrafts((prev) => ({
+                    ...prev,
+                    [sampleId]: e.target.value,
+                  }))
+                }
+                spellCheck={false}
+              />
+            </label>
+
+            <div className="ed-preview-paper" aria-live="polite">
+              <div className="ed-preview-meta">
+                <span>{sample?.title}</span>
+                <span>{sample?.meta}</span>
+              </div>
+              {renderManuscript(draft)}
+              <div className="ed-preview-voice">
+                <span>
+                  <small>PaceReader reads</small>
+                  {sampleSpoken}
+                </span>
+                <button
+                  type="button"
+                  data-df-sound="click"
+                  onClick={() => speak("sample", sampleSpoken)}
+                >
+                  {speakingTarget === "sample" ? "Stop" : "Play"}
+                </button>
+              </div>
+            </div>
           </div>
-          <div>
-            <span>CHECKED BY</span>
-            <b>Nobody — 100% On-Device</b>
-          </div>
-        </footer>
-      </div>
+        </section>
+
+        {/* Editorial index rows — no card soup */}
+        <section className="ed-index" aria-label="Tools">
+          <Link href="/studio" className="ed-row">
+            <span className="ed-row-num">01</span>
+            <h2 className="ed-row-title">Studio</h2>
+            <p className="ed-row-desc">
+              Write Markdown with equations, citations, callouts, and figures. Export tagged PDFs or
+              native Word documents with embedded fonts.
+            </p>
+            <span className="ed-row-go">Open →</span>
+          </Link>
+
+          <Link href="/pdf" className="ed-row">
+            <span className="ed-row-num">02</span>
+            <h2 className="ed-row-title">PDF Bench</h2>
+            <p className="ed-row-desc">
+              Patch existing PDFs directly in their original fonts. Rotate, reorder, merge, split,
+              and stamp page numbers without leaving the browser.
+            </p>
+            <span className="ed-row-go">Open →</span>
+          </Link>
+
+          <Link href="/read" className="ed-row">
+            <span className="ed-row-num">03</span>
+            <h2 className="ed-row-title">PaceReader</h2>
+            <p className="ed-row-desc">
+              Hear your document, any PDF, or photos of handwritten notes read aloud line by line —
+              symbols and indentation included — with offline OCR.
+            </p>
+            <span className="ed-row-go">Open →</span>
+          </Link>
+        </section>
+      </main>
+
+      <footer className="ed-footer">
+        <div className="ed-shell ed-footer-inner">
+          <p>
+            DocForge — free, MIT-licensed, and local-first. Also available as a{" "}
+            <a href="https://rakshit-737.github.io/docforge/classic/" rel="noopener noreferrer">
+              single-file classic edition
+            </a>
+            .
+          </p>
+          <p className="ed-footer-note">Built for calm reading and writing.</p>
+        </div>
+      </footer>
     </div>
   );
 }
