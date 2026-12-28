@@ -391,7 +391,7 @@ export async function build(
 
   function list(el: Element, depth: number) {
     const ordered = el.tagName.toLowerCase() === "ol";
-    const thisInstance = ordered ? ++olInstance : 0;
+    if (ordered && depth === 0) olInstance++;
     const lvl = Math.min(depth, 2);
     [...el.children].forEach((li) => {
       if (li.tagName.toLowerCase() !== "li") return;
@@ -411,7 +411,7 @@ export async function build(
         new Paragraph({
           children: runs(clone, ctx.fmt),
           numbering: ordered
-            ? { reference: "ol-num", level: lvl, instance: thisInstance }
+            ? { reference: "ol-num", level: lvl, instance: olInstance }
             : undefined,
           bullet: ordered ? undefined : { level: lvl },
           alignment: ctx.align,
