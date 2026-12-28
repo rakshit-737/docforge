@@ -77,6 +77,9 @@ async function openApp(browser, distUrl) {
   await page.evaluate(() => { localStorage.clear(); localStorage.setItem("docforge.helped", "1"); });
   await page.reload();
   await page.waitForSelector(".pagedjs_page", { timeout: 90000 });
+  // v1-classic shipped without `#outlinePanel[hidden] { display: none; }`,
+  // letting the closed outline nav paint over the top-left of every page capture.
+  await page.addStyleTag({ content: "#outlinePanel[hidden]{display:none}" });
   return page;
 }
 
