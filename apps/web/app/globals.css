@@ -19,30 +19,30 @@
   --dur: 160ms;
   --dur2: 340ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  /* the night desk — slate under fluorescents */
-  --bg: #191b1e;
-  --bg2: #1f2226;
-  --bg3: #272b30;
-  --line: #3a3f45;
-  --rule: #878d94;
-  --tx: #e8e6e1;
-  --tx2: #b2b0a9;
-  --tx3: #98978f;
-  --pri: #bf4234;
-  --pri2: #a33327;
-  --focus: #d5493a;
+  /* the night desk — calm bookcloth slate matching the landing page */
+  --bg: #0f1217;
+  --bg2: #151921;
+  --bg3: #1b2029;
+  --line: rgba(237, 234, 226, 0.12);
+  --rule: rgba(237, 234, 226, 0.28);
+  --tx: #edeae2;
+  --tx2: #b4b9c4;
+  --tx3: #8a919e;
+  --pri: #c8412c;
+  --pri2: #b03623;
+  --focus: #e28372;
   --pri-ink: #ffffff;
   --ok: #6da272;
-  --warn: #c9973a;
-  --danger: #d5493a;
-  --deck: #232527;
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
-  --rc: 0px;
+  --warn: #d4a147;
+  --danger: #e26d5c;
+  --deck: #0a0d12;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+  --rc: 2px;
   --rm: 2px;
   --rl: 4px;
-  --recess: inset 0 1px 2px rgba(0, 0, 0, 0.3);
-  --elev-m: 0 2px 6px rgba(0, 0, 0, 0.3), 0 16px 40px rgba(0, 0, 0, 0.35);
-  --elev-l: 0 8px 24px rgba(0, 0, 0, 0.35), 0 32px 80px rgba(0, 0, 0, 0.5);
+  --recess: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+  --elev-m: 0 2px 8px rgba(0, 0, 0, 0.35), 0 18px 44px rgba(0, 0, 0, 0.42);
+  --elev-l: 0 10px 28px rgba(0, 0, 0, 0.42), 0 36px 84px rgba(0, 0, 0, 0.56);
   /* Inter is tuned for the studio's compact controls and status text. Source
      Sans remains a graceful fallback for older cached deployments. */
   --sans: "DocForge Inter", "DocForge Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -50,27 +50,27 @@
   --mono: "DocForge Mono", "Source Code Pro", ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 :root[data-light] {
-  /* the day desk — newsprint under daylight; the default */
-  --bg: #f4f2ec;
-  --bg2: #ece9e1;
-  --bg3: #faf9f5;
-  --line: #d2cec2;
-  --rule: #26261f;
-  --tx: #1a1a17;
-  --tx2: #4c4b44;
-  --tx3: #64625a;
-  --pri: #bb3a2c;
-  --pri2: #a12f23;
-  --focus: #bb3a2c;
+  /* the day desk — calm gallery paper; the default */
+  --bg: #f6f4ee;
+  --bg2: #eeebe2;
+  --bg3: #fcfbf8;
+  --line: rgba(26, 28, 33, 0.13);
+  --rule: rgba(26, 28, 33, 0.32);
+  --tx: #16181d;
+  --tx2: #4c515c;
+  --tx3: #646974;
+  --pri: #c8412c;
+  --pri2: #a83322;
+  --focus: #c8412c;
   --pri-ink: #ffffff;
   --ok: #2f6f4f;
   --warn: #7d540d;
-  --danger: #a12f23;
-  --deck: #d8d5cc;
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
-  --recess: inset 0 1px 2px rgba(0, 0, 0, 0.07);
-  --elev-m: 0 2px 6px rgba(38, 38, 31, 0.12), 0 16px 40px rgba(38, 38, 31, 0.14);
-  --elev-l: 0 8px 24px rgba(38, 38, 31, 0.14), 0 32px 80px rgba(38, 38, 31, 0.2);
+  --danger: #a83322;
+  --deck: #e4e0d5;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.025'/%3E%3C/svg%3E");
+  --recess: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+  --elev-m: 0 2px 6px rgba(26, 28, 33, 0.1), 0 16px 40px rgba(26, 28, 33, 0.12);
+  --elev-l: 0 8px 24px rgba(26, 28, 33, 0.12), 0 32px 80px rgba(26, 28, 33, 0.18);
 }
 
 /* The desk's tokens, surfaced to Tailwind utilities (bg-desk, text-ink, …). */
@@ -127,42 +127,58 @@ body {
   font-synthesis: none;
 }
 
-/* Ghost plate — the chrome's quiet button; the one red stays on Export. */
-.btn-ghost {
-  border: 1px solid var(--line);
-  background: var(--bg3);
-  color: var(--tx2);
-  padding: 5px 10px;
-  font-size: 12.5px;
-  border-radius: var(--rc);
-}
-.btn-ghost:hover {
-  color: var(--tx);
-  border-color: var(--rule);
-}
-/* Tray plate — a verb inside a ruled tray; the tray carries the border. */
-.btn-tray {
-  border: 0;
-  background: transparent;
-  color: var(--tx2);
-  padding: 4px 9px;
-  font-size: 12.5px;
-  border-radius: 1px;
-}
-.btn-tray:hover {
-  background: var(--bg3);
-  color: var(--tx);
-}
-/* Quiet ink — utilities that must never compete with the work. */
-.btn-quiet {
-  border: 0;
-  background: transparent;
-  color: var(--tx3);
-  padding: 5px 4px;
-  font-size: 12.5px;
-}
-.btn-quiet:hover {
-  color: var(--tx);
+/* Put chrome button primitives inside @layer components so Tailwind v4 utility
+   classes (border, bg-*, px-*, text-*) can cleanly extend or override them. */
+@layer components {
+  /* Ghost plate — the chrome's quiet button; the one red stays on Export. */
+  .btn-ghost {
+    border: 1px solid var(--line);
+    background: var(--bg3);
+    color: var(--tx2);
+    padding: 5px 10px;
+    font-size: 12.5px;
+    border-radius: var(--rc);
+    cursor: pointer;
+    transition:
+      color var(--dur) var(--ease),
+      border-color var(--dur) var(--ease),
+      background-color var(--dur) var(--ease);
+  }
+  .btn-ghost:hover {
+    color: var(--tx);
+    border-color: var(--rule);
+  }
+  /* Tray plate — a verb inside a ruled tray; the tray carries the border. */
+  .btn-tray {
+    border: 0;
+    background: transparent;
+    color: var(--tx2);
+    padding: 4px 9px;
+    font-size: 12.5px;
+    border-radius: var(--rc);
+    cursor: pointer;
+    transition:
+      color var(--dur) var(--ease),
+      background-color var(--dur) var(--ease);
+  }
+  .btn-tray:hover {
+    background: var(--bg3);
+    color: var(--tx);
+  }
+  /* Quiet ink — utilities that must never compete with the work. */
+  .btn-quiet {
+    border: 0;
+    background: transparent;
+    color: var(--tx3);
+    padding: 5px 6px;
+    font-size: 12.5px;
+    border-radius: var(--rc);
+    cursor: pointer;
+    transition: color var(--dur) var(--ease);
+  }
+  .btn-quiet:hover {
+    color: var(--tx);
+  }
 }
 .btn-ghost:focus-visible,
 button:focus-visible,
@@ -434,13 +450,14 @@ body[data-focus] header[data-chrome] .btn-ghost {
   [data-mobile-tabs] {
     display: flex;
     align-items: center;
-    gap: var(--sp1);
+    gap: 2px;
+    flex-shrink: 0;
   }
   [data-mobile-tabs] > button {
     border: 1px solid var(--line);
     background: var(--bg3);
     color: var(--tx2);
-    padding: 1px 8px;
+    padding: 2px 9px;
     font: inherit; /* the ticker's mono 12px */
     border-radius: var(--rc);
   }
