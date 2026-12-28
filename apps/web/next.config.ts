@@ -36,6 +36,14 @@ const csp = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+/* Only /read and its opt-in Kokoro-82M worker may download neural TTS weights
+   from Hugging Face when the user explicitly clicks "Use AI Voice". All other
+   routes (/, /studio, /pdf) stay strictly same-origin. */
+const readCsp = csp.replace(
+  "connect-src 'self' blob: data:",
+  "connect-src 'self' blob: data: https://huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn-lfs-eu-1.huggingface.co",
+);
+
 const nextConfig: NextConfig = {
   // Workspace packages export TypeScript source (exports → ./src/index.ts);
   // Next transpiles them in-place so the studio always runs the live code.
@@ -60,15 +68,27 @@ const nextConfig: NextConfig = {
     const surfaceCache = [
       { key: "Cache-Control", value: "public, max-age=3600, stale-while-revalidate=86400" },
     ];
+    const baseHeaders = [
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      { key: "X-Frame-Options", value: "DENY" },
+      { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+    ];
     return [
       {
-        source: "/(.*)",
+        source: "/((?!read$|kokoro/).*)",
+        headers: [{ key: "Content-Security-Policy", value: csp }, ...baseHeaders],
+      },
+      {
+        source: "/read",
+        headers: [{ key: "Content-Security-Policy", value: readCsp }, ...baseHeaders],
+      },
+      {
+        source: "/kokoro/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: csp },
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          { key: "Content-Security-Policy", value: readCsp },
+          ...baseHeaders,
+          ...surfaceCache,
         ],
       },
       { source: "/fonts/:path*", headers: immutable },

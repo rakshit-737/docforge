@@ -35,6 +35,7 @@ apps/web/public/katex-inline.css
 apps/web/public/pdf.worker.min.mjs
 apps/web/public/fonts/
 apps/web/public/ocr/
+apps/web/public/kokoro/ort-wasm-*
 apps/web/lib/vendor/paged.cjs
 apps/web/public/sw.js
 apps/web/public/sw.js.map

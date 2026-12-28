@@ -17,6 +17,7 @@ const SURFACE_CACHE = `docforge-surface-${REV}`;
 const BUILD_CACHE = "docforge-build";
 const FONT_CACHE = "docforge-fonts";
 const OCR_CACHE = "docforge-ocr";
+const KOKORO_CACHE = "docforge-kokoro";
 
 const serwist = new Serwist({
   skipWaiting: true,
@@ -48,6 +49,11 @@ const serwist = new Serwist({
       handler: new CacheFirst({ cacheName: OCR_CACHE }),
     },
     {
+      // Kokoro-82M worker & ONNX Runtime WASM — cached lazily only if user enables AI Voice
+      matcher: ({ url }) => url.pathname.startsWith("/kokoro/"),
+      handler: new CacheFirst({ cacheName: KOKORO_CACHE }),
+    },
+    {
       // everything else same-origin (doc.css, fonts.css, icons, manifest, pdf worker)
       matcher: ({ url }) => url.origin === self.location.origin,
       handler: new StaleWhileRevalidate({ cacheName: SURFACE_CACHE }),
@@ -77,7 +83,14 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const keep = new Set([PAGES_CACHE, SURFACE_CACHE, BUILD_CACHE, FONT_CACHE, OCR_CACHE]);
+  const keep = new Set([
+    PAGES_CACHE,
+    SURFACE_CACHE,
+    BUILD_CACHE,
+    FONT_CACHE,
+    OCR_CACHE,
+    KOKORO_CACHE,
+  ]);
   event.waitUntil(
     caches
       .keys()

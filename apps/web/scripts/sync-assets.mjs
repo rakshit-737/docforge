@@ -70,6 +70,19 @@ if (existsSync(pdfWorker)) {
   if (existsSync(engData)) copyFileSync(engData, join(ocrDir, "eng.traineddata.gz"));
 }
 
+/* Stage ONNX Runtime Web WASM binaries for opt-in Kokoro-82M neural TTS
+   under /kokoro/ so zero third-party scripts ever execute (only model weights
+   fetch from Hugging Face when the user explicitly enables AI Voice). */
+{
+  const kokoroDir = join(PUB, "kokoro");
+  mkdirSync(kokoroDir, { recursive: true });
+  const ortDist = pkgFile("onnxruntime-web", "dist");
+  for (const f of ["ort-wasm-simd-threaded.jsep.mjs", "ort-wasm-simd-threaded.jsep.wasm"]) {
+    const src = join(ortDist, f);
+    if (existsSync(src)) copyFileSync(src, join(kokoroDir, f));
+  }
+}
+
 /* KaTeX's stylesheet with every woff2 inlined — what the standalone-HTML
    export hands a reader who has never heard of DocForge (lib/exports.ts).
    The same move build.mjs makes for the single-file edition. */
