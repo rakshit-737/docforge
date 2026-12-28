@@ -40,6 +40,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ToastRack } from "@/components/find-bar";
 import { downloadBlob } from "@/lib/exports";
 import { toast } from "@/lib/find";
+import { stashReadPayload } from "@/lib/read-handoff";
 import { ZoomCluster } from "./zoom-cluster";
 
 /* ---------------- module-level state (survives route remounts) ---------------- */
@@ -742,15 +743,43 @@ export function PdfBench() {
             {phase === "opening" ? "Opening…" : "Open PDF…"}
           </button>
           {phase === "open" && (
-            <button
-              type="button"
-              onClick={doExport}
-              disabled={exporting}
-              title="Download the edited PDF — original layout untouched underneath"
-              className="border border-rule bg-press px-3 py-1.5 font-mono text-[12px] uppercase tracking-widest text-press-ink hover:bg-press-hover disabled:opacity-60"
-            >
-              {exporting ? "Exporting…" : "Export PDF"}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={async () => {
+                  try {
+                    const api = await loadPdfEditor();
+                    await ensurePdfLib();
+                    const { blob, name } = await api.exportPdf();
+                    const bytes = await blob.arrayBuffer();
+                    stashReadPayload({
+                      kind: "pdf",
+                      title: name.replace(/(?:-edited)?\.pdf$/i, "") || "PDF document",
+                      bytes,
+                    });
+                    router.push("/read");
+                  } catch (e) {
+                    toast(
+                      e instanceof Error && e.message ? e.message : "Could not open PDF in reader",
+                      "warn",
+                    );
+                  }
+                }}
+                title="Read this PDF out loud with PaceReader (uses offline OCR if scanned/handwritten)"
+              >
+                Read aloud
+              </button>
+              <button
+                type="button"
+                onClick={doExport}
+                disabled={exporting}
+                title="Download the edited PDF — original layout untouched underneath"
+                className="border border-rule bg-press px-3 py-1.5 font-mono text-[12px] uppercase tracking-widest text-press-ink hover:bg-press-hover disabled:opacity-60"
+              >
+                {exporting ? "Exporting…" : "Export PDF"}
+              </button>
+            </>
           )}
         </div>
       </header>

@@ -25,6 +25,7 @@ import {
   parseProject,
   saveDocumentFile,
 } from "@/lib/project-file";
+import { consumeStudioFromReader, stashReadPayload } from "@/lib/read-handoff";
 import type { Settings } from "@/lib/settings";
 import { useDocStore, useUiStore } from "@/lib/store";
 import type { TemplateDocument } from "@/lib/templates";
@@ -437,7 +438,13 @@ export function StudioShell() {
           restoreSession(),
         ]);
         if (cancelled) return;
-        if (shared) {
+        const fromReader = consumeStudioFromReader();
+        if (fromReader) {
+          await openAsDocumentRef.current(fromReader.title || "OCR transcript", {
+            source: fromReader.source,
+            settings: { ...useDocStore.getState().settings, title: fromReader.title } as Settings,
+          });
+        } else if (shared) {
           await openAsDocumentRef.current(shared.title || "Shared text", {
             source: sharedToMarkdown(shared),
             settings: { ...useDocStore.getState().settings, title: shared.title } as Settings,
@@ -590,6 +597,19 @@ export function StudioShell() {
     return () => document.removeEventListener("keydown", onKey);
   }, [helpOpen, saveLocal, doExportPdf]);
 
+  const openReadAloud = useCallback(() => {
+    flushActiveLiveEdit();
+    const { source, settings } = useDocStore.getState();
+    const rendered = controller?.lastContentEl?.innerText?.trim() || "";
+    stashReadPayload({
+      kind: "text",
+      title: settings.title || openFileName() || "Current document",
+      text: rendered || source,
+      source,
+    });
+    router.push("/read");
+  }, [controller, router]);
+
   /* ---------------- palette commands (recomputed on open or callback change) ---------------- */
   const commands = useMemo(() => {
     if (!paletteOpen) return [];
@@ -670,6 +690,12 @@ export function StudioShell() {
       },
       {
         group: "Actions",
+        label: "Read aloud (PaceReader)",
+        hint: "/read",
+        run: openReadAloud,
+      },
+      {
+        group: "Actions",
         label: "Import a file…",
         hint: "docx · pdf · xlsx · epub …",
         run: () => void doOpen(),
@@ -717,6 +743,7 @@ export function StudioShell() {
     controller,
     router,
     handleTemplate,
+    openReadAloud,
   ]);
 
   const zoom = useCallback(
@@ -859,6 +886,14 @@ export function StudioShell() {
           <Link href="/pdf" className="btn-quiet" title="Edit an existing PDF in place">
             Bench
           </Link>
+          <button
+            type="button"
+            className="btn-quiet"
+            onClick={openReadAloud}
+            title="Read this document or a PDF / handwritten note aloud (PaceReader)"
+          >
+            Read
+          </button>
           <button type="button" className="btn-quiet" onClick={() => setHelpOpen(true)}>
             Help
           </button>

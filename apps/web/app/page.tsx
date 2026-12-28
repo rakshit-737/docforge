@@ -494,6 +494,7 @@ export default function Home() {
               Single-file edition — one HTML file, yours forever
             </a>
             <Link href="/pdf">PDF bench — patch a finished PDF in place</Link>
+            <Link href="/read">PaceReader — read PDFs &amp; handwritten notes aloud</Link>
           </div>
         </section>
       </Frame>
