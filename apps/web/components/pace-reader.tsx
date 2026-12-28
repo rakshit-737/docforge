@@ -18,6 +18,15 @@ import { ToastRack } from "@/components/find-bar";
 import { SoundControl } from "@/components/sound-control";
 import { toast } from "@/lib/find";
 import {
+  getKokoroStatus,
+  KokoroAudioPlayer,
+  type KokoroLoadProgress,
+  type KokoroStatus,
+  loadKokoroVoice,
+  subscribeKokoro,
+  synthesizeKokoro,
+} from "@/lib/kokoro-client";
+import {
   detectIndentUnit,
   indentLevel,
   PACE_EXAMPLE_TEXT,
@@ -27,6 +36,16 @@ import {
   verbalize,
 } from "@/lib/pace-symbols";
 import {
+  cleanProseForSpeech,
+  isLikelyRoboticVoice,
+  KOKORO_VOICES,
+  type KokoroVoiceId,
+  looksLikeCode,
+  pickBestSpeechVoice,
+  rankSpeechVoices,
+  scoreSpeechVoice,
+} from "@/lib/pace-voices";
+import {
   extractImageTextForReading,
   extractPdfTextForReading,
   type OcrProgress,
@@ -34,7 +53,10 @@ import {
 import { consumeReadPayload, stashStudioFromReader } from "@/lib/read-handoff";
 import { useUiStore } from "@/lib/store";
 
-const STORAGE_KEY = "docforge.paceReader.v1";
+const STORAGE_KEY = "docforge.paceReader.v2";
+const LEGACY_STORAGE_KEY = "docforge.paceReader.v1";
+
+type TtsEngine = "browser" | "kokoro";
 
 interface SavedPrefs {
   text?: string;
@@ -45,6 +67,20 @@ interface SavedPrefs {
   autoGap?: number;
   speakSymbols?: boolean;
   speakIndent?: boolean;
+  engine?: TtsEngine;
+  kokoroVoice?: KokoroVoiceId;
+}
+
+function formatSpokenLine(
+  rawLine: string,
+  opts: { speakSymbols: boolean; speakIndent: boolean; indentUnit: number },
+): string {
+  if (opts.speakSymbols) return verbalize(rawLine, opts);
+  const cleaned = cleanProseForSpeech(rawLine);
+  if (!cleaned) return "";
+  return opts.speakIndent
+    ? verbalize(cleaned, { speakSymbols: false, speakIndent: true, indentUnit: opts.indentUnit })
+    : cleaned;
 }
 
 const RULED_PAPER_STYLE = {
@@ -90,16 +126,25 @@ export function PaceReader() {
   const [statusMsg, setStatusMsg] = useState("");
   const [statusKind, setStatusKind] = useState<"idle" | "error" | "ok">("idle");
 
-  // Preferences
-  const [rate, setRate] = useState(0.6);
+  // Preferences — natural prose defaults out of the box (no drunken 0.6x "comma/dot")
+  const [rate, setRate] = useState(0.95);
   const [pitch, setPitch] = useState(1.0);
   const [voiceURI, setVoiceURI] = useState("");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [mode, setMode] = useState<"manual" | "auto-gap">("manual");
-  const [autoGap, setAutoGap] = useState(3);
-  const [speakSymbols, setSpeakSymbols] = useState(true);
-  const [speakIndent, setSpeakIndent] = useState(true);
+  const [mode, setMode] = useState<"manual" | "auto-gap">("auto-gap");
+  const [autoGap, setAutoGap] = useState(0);
+  const [speakSymbols, setSpeakSymbols] = useState(false);
+  const [speakIndent, setSpeakIndent] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Neural AI Voice (opt-in Kokoro-82M) state
+  const [engine, setEngine] = useState<TtsEngine>("browser");
+  const [kokoroVoice, setKokoroVoice] = useState<KokoroVoiceId>("af_heart");
+  const [kokoroStatus, setKokoroStatus] = useState<KokoroStatus>(() => getKokoroStatus());
+  const [kokoroProgress, setKokoroProgress] = useState<KokoroLoadProgress>({
+    fraction: 0,
+    message: "",
+  });
 
   // Import / OCR state
   const [forceOcr, setForceOcr] = useState(false);
@@ -118,15 +163,31 @@ export function PaceReader() {
   const gapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gapIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeLineElRef = useRef<HTMLButtonElement | null>(null);
+  const kokoroPlayerRef = useRef<KokoroAudioPlayer | null>(null);
+  const speakSeqRef = useRef(0);
+  const prefetchRef = useRef<{
+    key: string;
+    promise: Promise<{ pcm: Float32Array; sampleRate: number }>;
+  } | null>(null);
 
-  // Refs for callbacks driven by Web Speech events & keyboard shortcuts
+  // Refs for callbacks driven by Web Speech / Web Audio events & keyboard shortcuts
   const sessionRef = useRef(false);
   const linesRef = useRef<SpeechLine[]>([]);
   const idxRef = useRef(0);
   const indentRef = useRef(4);
   const pausedRef = useRef(false);
   const waitingRef = useRef(false);
-  const prefsRef = useRef({ rate, pitch, voiceURI, mode, autoGap, speakSymbols, speakIndent });
+  const prefsRef = useRef({
+    rate,
+    pitch,
+    voiceURI,
+    mode,
+    autoGap,
+    speakSymbols,
+    speakIndent,
+    engine,
+    kokoroVoice,
+  });
 
   sessionRef.current = sessionActive;
   linesRef.current = lines;
@@ -134,7 +195,44 @@ export function PaceReader() {
   indentRef.current = indentUnit;
   pausedRef.current = paused;
   waitingRef.current = waitingForNext;
-  prefsRef.current = { rate, pitch, voiceURI, mode, autoGap, speakSymbols, speakIndent };
+  prefsRef.current = {
+    rate,
+    pitch,
+    voiceURI,
+    mode,
+    autoGap,
+    speakSymbols,
+    speakIndent,
+    engine,
+    kokoroVoice,
+  };
+
+  useEffect(() => {
+    kokoroPlayerRef.current = new KokoroAudioPlayer();
+    const unsub = subscribeKokoro((s, p) => {
+      setKokoroStatus(s);
+      setKokoroProgress(p);
+    });
+    return () => {
+      unsub();
+      kokoroPlayerRef.current?.dispose();
+      kokoroPlayerRef.current = null;
+    };
+  }, []);
+
+  const enableAiVoice = useCallback(async () => {
+    try {
+      setEngine("kokoro");
+      await loadKokoroVoice();
+      toast("AI Voice ready — cached locally for offline playback");
+    } catch (err) {
+      setEngine("browser");
+      const msg = err instanceof Error ? err.message : "Could not load AI Voice";
+      setStatusMsg(msg);
+      setStatusKind("error");
+      toast(msg, "warn", 5000);
+    }
+  }, []);
 
   const setStatus = useCallback((msg: string, kind: "idle" | "error" | "ok" = "idle") => {
     setStatusMsg(msg);
@@ -154,7 +252,9 @@ export function PaceReader() {
   }, []);
 
   const cancelSpeech = useCallback(() => {
+    speakSeqRef.current++;
     clearGapTimers();
+    kokoroPlayerRef.current?.stop();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -168,30 +268,96 @@ export function PaceReader() {
   const speakCurrentLineRef = useRef<(idx?: number) => void>(() => {});
   const startAutoGapRef = useRef<() => void>(() => {});
 
+  const prefetchNextKokoro = useCallback((nextIdx: number) => {
+    const p = prefsRef.current;
+    if (p.engine !== "kokoro" || getKokoroStatus() !== "ready") return;
+    const nextLine = linesRef.current[nextIdx];
+    if (!nextLine) return;
+    const spoken = formatSpokenLine(nextLine.text, {
+      speakSymbols: p.speakSymbols,
+      speakIndent: p.speakIndent,
+      indentUnit: indentRef.current,
+    });
+    if (!spoken) return;
+    const key = `${p.kokoroVoice}|${p.rate.toFixed(2)}|${spoken}`;
+    if (prefetchRef.current?.key === key) return;
+    const promise = synthesizeKokoro(spoken, p.kokoroVoice, p.rate);
+    promise.catch(() => {});
+    prefetchRef.current = { key, promise };
+  }, []);
+
   const speakUtterance = useCallback(
-    (utterText: string, onDone: () => void) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        setStatus("Web Speech API is not supported in this browser.", "error");
+    (utterText: string, onDone: () => void, prefetchNextIdx?: number) => {
+      const p = prefsRef.current;
+      const mySeq = ++speakSeqRef.current;
+
+      // Neural AI Voice path (Kokoro-82M via Web Worker + Web Audio PCM)
+      if (p.engine === "kokoro") {
+        const key = `${p.kokoroVoice}|${p.rate.toFixed(2)}|${utterText}`;
+        const hit = prefetchRef.current?.key === key ? prefetchRef.current.promise : null;
+        if (!hit)
+          setStatus(getKokoroStatus() === "ready" ? "Generating voice…" : "Loading AI voice…");
+
+        const job = hit ?? synthesizeKokoro(utterText, p.kokoroVoice, p.rate);
+        void job
+          .then(async ({ pcm, sampleRate }) => {
+            if (!sessionRef.current || speakSeqRef.current !== mySeq) return;
+            const player = kokoroPlayerRef.current;
+            if (!player) return;
+            await player.play(
+              pcm,
+              sampleRate,
+              () => {
+                if (speakSeqRef.current !== mySeq) return;
+                setStatus("");
+                setSpeaking(true);
+                if (typeof prefetchNextIdx === "number") prefetchNextKokoro(prefetchNextIdx);
+              },
+              () => {
+                if (speakSeqRef.current !== mySeq) return;
+                setSpeaking(false);
+                if (!sessionRef.current) return;
+                onDone();
+              },
+            );
+          })
+          .catch((err) => {
+            if (speakSeqRef.current !== mySeq) return;
+            setSpeaking(false);
+            const msg = err instanceof Error ? err.message : "Neural voice failed";
+            setStatus(msg, "error");
+            setWaitingForNext(true);
+            waitingRef.current = true;
+          });
         return;
       }
-      const p = prefsRef.current;
+
+      // Browser Web Speech API fallback (smartly ranked voice selection)
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        setStatus("Speech playback is not supported in this browser — try AI Voice.", "error");
+        return;
+      }
       const utter = new SpeechSynthesisUtterance(utterText);
       utter.rate = p.rate;
       utter.pitch = p.pitch;
       const allVoices = window.speechSynthesis.getVoices();
-      const chosen = allVoices.find((v) => v.voiceURI === p.voiceURI);
+      const chosen =
+        allVoices.find((v) => v.voiceURI === p.voiceURI) ?? pickBestSpeechVoice(allVoices);
       if (chosen) utter.voice = chosen;
 
       utter.onstart = () => {
+        if (speakSeqRef.current !== mySeq) return;
         setStatus("");
         setSpeaking(true);
       };
       utter.onend = () => {
+        if (speakSeqRef.current !== mySeq) return;
         setSpeaking(false);
         if (!sessionRef.current) return;
         onDone();
       };
       utter.onerror = (e) => {
+        if (speakSeqRef.current !== mySeq) return;
         setSpeaking(false);
         if (e.error === "canceled" || e.error === "interrupted") return;
         setStatus(`Speech error: ${e.error}`, "error");
@@ -202,49 +368,73 @@ export function PaceReader() {
       window.speechSynthesis.speak(utter);
       // Chrome bug workaround: kick synthesis if it initializes paused.
       window.setTimeout(() => {
-        if (sessionRef.current && window.speechSynthesis.paused && !pausedRef.current) {
+        if (
+          sessionRef.current &&
+          speakSeqRef.current === mySeq &&
+          window.speechSynthesis.paused &&
+          !pausedRef.current
+        ) {
           window.speechSynthesis.resume();
         }
       }, 100);
     },
-    [setStatus],
+    [prefetchNextKokoro, setStatus],
   );
 
   const speakCurrentLine = useCallback(
     (overrideIdx?: number) => {
-      const targetIdx = overrideIdx ?? idxRef.current;
       const list = linesRef.current;
-      const line = list[targetIdx];
-      if (!sessionRef.current || !line) return;
+      let targetIdx = overrideIdx ?? idxRef.current;
+      if (!sessionRef.current || !list[targetIdx]) return;
 
       cancelSpeech();
+      const p = prefsRef.current;
+
+      // In prose mode, skip lines that become empty once Markdown markers are stripped
+      let spoken = "";
+      while (targetIdx < list.length) {
+        const candidate = list[targetIdx];
+        if (!candidate) break;
+        spoken = formatSpokenLine(candidate.text, {
+          speakSymbols: p.speakSymbols,
+          speakIndent: p.speakIndent,
+          indentUnit: indentRef.current,
+        });
+        if (spoken) break;
+        targetIdx++;
+      }
+
+      if (targetIdx >= list.length || !spoken) {
+        setStatus(`Finished all ${list.length} lines.`, "ok");
+        setWaitingForNext(true);
+        waitingRef.current = true;
+        return;
+      }
+
       idxRef.current = targetIdx;
       setCurrentIndex(targetIdx);
-
-      const p = prefsRef.current;
-      const spoken = verbalize(line.text, {
-        speakSymbols: p.speakSymbols,
-        speakIndent: p.speakIndent,
-        indentUnit: indentRef.current,
-      });
       setPreviewLabel("speaks");
       setSpokenText(spoken);
 
-      speakUtterance(spoken, () => {
-        if (idxRef.current >= linesRef.current.length - 1) {
-          setStatus(`Finished all ${linesRef.current.length} lines.`, "ok");
-          setWaitingForNext(true);
-          waitingRef.current = true;
-          return;
-        }
-        if (prefsRef.current.mode === "auto-gap") {
-          startAutoGapRef.current();
-        } else {
-          setWaitingForNext(true);
-          waitingRef.current = true;
-          setStatus("Line done — press Next (→) when ready.");
-        }
-      });
+      speakUtterance(
+        spoken,
+        () => {
+          if (idxRef.current >= linesRef.current.length - 1) {
+            setStatus(`Finished all ${linesRef.current.length} lines.`, "ok");
+            setWaitingForNext(true);
+            waitingRef.current = true;
+            return;
+          }
+          if (prefsRef.current.mode === "auto-gap") {
+            startAutoGapRef.current();
+          } else {
+            setWaitingForNext(true);
+            waitingRef.current = true;
+            setStatus("Line done — press Next (→) when ready.");
+          }
+        },
+        targetIdx + 1,
+      );
     },
     [cancelSpeech, setStatus, speakUtterance],
   );
@@ -297,8 +487,11 @@ export function PaceReader() {
   }, [cancelSpeech, setStatus, speakUtterance]);
 
   const startSession = useCallback(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setStatus("Web Speech API is not supported in this browser.", "error");
+    if (
+      prefsRef.current.engine === "browser" &&
+      (typeof window === "undefined" || !("speechSynthesis" in window))
+    ) {
+      setStatus("Web Speech API is not supported here — click Use AI Voice instead.", "error");
       return;
     }
     const parsed = parseSpeechLines(text);
@@ -358,6 +551,28 @@ export function PaceReader() {
       setStatus("Paused.");
       return;
     }
+    if (prefsRef.current.engine === "kokoro") {
+      const player = kokoroPlayerRef.current;
+      if (player) {
+        if (player.isPaused()) {
+          void player.resume();
+          setPaused(false);
+          pausedRef.current = false;
+          setStatus("");
+        } else if (speaking) {
+          void player.pause();
+          setPaused(true);
+          pausedRef.current = true;
+          setStatus("Paused.");
+        } else if (waitingRef.current) {
+          const next = !pausedRef.current;
+          setPaused(next);
+          pausedRef.current = next;
+          setStatus(next ? "Paused." : "Line done — press Next (→) when ready.");
+        }
+      }
+      return;
+    }
     const synth = typeof window !== "undefined" ? window.speechSynthesis : null;
     if (synth?.speaking) {
       if (synth.paused) {
@@ -381,25 +596,40 @@ export function PaceReader() {
       pausedRef.current = next;
       setStatus(next ? "Paused." : "Line done — press Next (→) when ready.");
     }
-  }, [clearGapTimers, setStatus, startAutoGap]);
+  }, [clearGapTimers, setStatus, speaking, startAutoGap]);
 
   // Apply preset quickly for study vs normal prose read-aloud.
-  const applyPreset = (kind: "study" | "prose") => {
+  const applyPreset = (kind: "study" | "prose", silent = false) => {
     if (kind === "study") {
-      setRate(0.6);
+      setRate(0.8);
       setSpeakSymbols(true);
       setSpeakIndent(true);
       setMode("manual");
-      toast("Study pace — slow, speaks symbols & indentation");
+      if (!silent) toast("Study pace — speaks symbols & indentation, manual advance");
     } else {
-      setRate(1.0);
+      setRate(0.95);
       setSpeakSymbols(false);
       setSpeakIndent(false);
       setMode("auto-gap");
       setAutoGap(0);
-      toast("Prose pace — natural speed, continuous reading");
+      if (!silent) toast("Prose pace — natural speed, continuous reading");
     }
   };
+
+  const applyModeForContent = useCallback((content: string) => {
+    if (looksLikeCode(content)) {
+      setRate(0.8);
+      setSpeakSymbols(true);
+      setSpeakIndent(true);
+      setMode("manual");
+    } else {
+      setRate(0.95);
+      setSpeakSymbols(false);
+      setSpeakIndent(false);
+      setMode("auto-gap");
+      setAutoGap(0);
+    }
+  }, []);
 
   // File extraction (PDF, handwritten/scanned PDF via OCR, image, or text)
   const runPdfBytes = useCallback(
@@ -424,6 +654,7 @@ export function PaceReader() {
         setText(res.text);
         setOcrWarnings(res.warnings);
         if (res.text) {
+          applyModeForContent(res.text);
           setStatus(
             res.usedOcr
               ? `Extracted ${res.ocrPages.length} OCR page${res.ocrPages.length === 1 ? "" : "s"} — press Start reading.`
@@ -447,7 +678,7 @@ export function PaceReader() {
         if (ocrAbortRef.current === ctrl) ocrAbortRef.current = null;
       }
     },
-    [forceOcr, pageRange, setStatus, stopSession],
+    [applyModeForContent, forceOcr, pageRange, setStatus, stopSession],
   );
   runPdfBytesRef.current = runPdfBytes;
 
@@ -474,6 +705,7 @@ export function PaceReader() {
         });
         setText(res.text);
         setOcrWarnings(res.warnings);
+        if (res.text) applyModeForContent(res.text);
         setStatus(
           res.text ? "Image read — review or press Start reading." : "No readable text found.",
           res.text ? "ok" : "error",
@@ -492,7 +724,7 @@ export function PaceReader() {
         if (ocrAbortRef.current === ctrl) ocrAbortRef.current = null;
       }
     },
-    [setStatus, stopSession],
+    [applyModeForContent, setStatus, stopSession],
   );
   runImageFileRef.current = runImageFile;
 
@@ -541,6 +773,19 @@ export function PaceReader() {
         if (typeof data.autoGap === "number") setAutoGap(Math.max(0, Math.min(10, data.autoGap)));
         if (typeof data.speakSymbols === "boolean") setSpeakSymbols(data.speakSymbols);
         if (typeof data.speakIndent === "boolean") setSpeakIndent(data.speakIndent);
+        if (data.engine === "kokoro" || data.engine === "browser") {
+          setEngine(data.engine);
+        }
+        if (data.kokoroVoice && KOKORO_VOICES.some((v) => v.id === data.kokoroVoice)) {
+          setKokoroVoice(data.kokoroVoice);
+        }
+      } else {
+        // Carry over only the user's text from v1 so old 0.6x/speakSymbols=true defaults reset cleanly
+        const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (!incoming && legacyRaw) {
+          const legacy = JSON.parse(legacyRaw) as SavedPrefs;
+          if (typeof legacy.text === "string") setText(legacy.text);
+        }
       }
     } catch {
       /* corrupt or unavailable storage */
@@ -553,6 +798,7 @@ export function PaceReader() {
         setRawSource(incoming.source ?? null);
         setSourceView("rendered");
         setText(incoming.text);
+        applyModeForContent(incoming.text);
         setStatus(`Loaded “${incoming.title}” — press Start reading.`, "ok");
       } else if (incoming.kind === "pdf") {
         void runPdfBytesRef.current(incoming.bytes, incoming.title);
@@ -569,7 +815,7 @@ export function PaceReader() {
         window.speechSynthesis.cancel();
       }
     };
-  }, [setStatus]);
+  }, [applyModeForContent, setStatus]);
 
   // Persist preferences and transcript changes.
   useEffect(() => {
@@ -584,6 +830,8 @@ export function PaceReader() {
           autoGap,
           speakSymbols,
           speakIndent,
+          engine,
+          kokoroVoice,
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       } catch {
@@ -591,25 +839,21 @@ export function PaceReader() {
       }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [text, rate, pitch, voiceURI, mode, autoGap, speakSymbols, speakIndent]);
+  }, [text, rate, pitch, voiceURI, mode, autoGap, speakSymbols, speakIndent, engine, kokoroVoice]);
 
-  // Populate Web Speech voices.
+  // Populate Web Speech voices ranked by natural quality (never alphabetical novelty/espeak).
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const loadVoices = () => {
-      const list = window.speechSynthesis
-        .getVoices()
-        .slice()
-        .sort((a, b) => {
-          const enA = a.lang.startsWith("en") ? 0 : 1;
-          const enB = b.lang.startsWith("en") ? 0 : 1;
-          if (enA !== enB) return enA - enB;
-          return a.name.localeCompare(b.name);
-        });
+      const list = rankSpeechVoices(window.speechSynthesis.getVoices());
       setVoices(list);
+      const best = pickBestSpeechVoice(list);
       setVoiceURI((prev) => {
-        if (prev && list.some((v) => v.voiceURI === prev)) return prev;
-        return (list.find((v) => v.lang.startsWith("en")) ?? list[0])?.voiceURI ?? "";
+        const match = list.find((v) => v.voiceURI === prev);
+        if (match && (!isLikelyRoboticVoice(match) || !best || scoreSpeechVoice(best) < 0)) {
+          return prev;
+        }
+        return best?.voiceURI ?? "";
       });
     };
     loadVoices();
@@ -625,7 +869,7 @@ export function PaceReader() {
     setSpokenText(
       previewLabel === "spelling"
         ? spellOut(line.text, { speakIndent, indentUnit })
-        : verbalize(line.text, { speakSymbols, speakIndent, indentUnit }),
+        : formatSpokenLine(line.text, { speakSymbols, speakIndent, indentUnit }),
     );
   }, [sessionActive, lines, currentIndex, speakSymbols, speakIndent, indentUnit, previewLabel]);
 
@@ -718,6 +962,10 @@ export function PaceReader() {
   const activeLine = sessionActive ? lines[currentIndex] : undefined;
   const activeIndent = activeLine ? indentLevel(activeLine.text, indentUnit) : 0;
   const progressPct = lines.length ? Math.round(((currentIndex + 1) / lines.length) * 100) : 0;
+  const selectedBrowserVoice = voices.find((v) => v.voiceURI === voiceURI) ?? voices[0];
+  const selectedKokoroInfo = KOKORO_VOICES.find((v) => v.id === kokoroVoice) ?? KOKORO_VOICES[0];
+  const browserVoiceIsRobotic =
+    engine === "browser" && voices.length > 0 && isLikelyRoboticVoice(selectedBrowserVoice);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-desk" data-shell="">
@@ -954,6 +1202,110 @@ export function PaceReader() {
             )}
           </section>
 
+          {/* Voice engine bar — opt-in Kokoro-82M neural voice or best-ranked browser voice */}
+          <section
+            aria-label="Voice engine"
+            className="flex flex-col gap-2 border-b border-line pb-3.5 text-[12.5px] text-ink-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[10.5px] uppercase tracking-[0.09em] text-ink-3">
+                  Voice
+                </span>
+                {engine === "kokoro" ? (
+                  <>
+                    <select
+                      aria-label="AI voice"
+                      value={kokoroVoice}
+                      onChange={(e) => {
+                        prefetchRef.current = null;
+                        setKokoroVoice(e.target.value as KokoroVoiceId);
+                      }}
+                      className="h-7 rounded-desk border border-line bg-tray px-2 text-[12.5px] text-ink focus:border-rule focus:outline-none"
+                    >
+                      {KOKORO_VOICES.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} ({v.accent} · {v.note})
+                        </option>
+                      ))}
+                    </select>
+                    <span className="font-mono text-[10.5px] text-ok">
+                      {kokoroStatus === "ready"
+                        ? "AI · Cached offline"
+                        : kokoroStatus === "loading"
+                          ? "AI · Loading…"
+                          : "AI · Kokoro-82M"}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-ink">
+                    {selectedBrowserVoice
+                      ? `${selectedBrowserVoice.name}`
+                      : "Default browser voice"}
+                    <span className="ml-1.5 font-mono text-[10.5px] text-ink-3">
+                      ({browserVoiceIsRobotic ? "robotic OS voice" : "browser"})
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {engine === "kokoro" ? (
+                  kokoroStatus === "ready" ? (
+                    <button
+                      type="button"
+                      className="btn-quiet text-[12px]"
+                      onClick={() => {
+                        if (sessionActive) cancelSpeech();
+                        setEngine("browser");
+                      }}
+                    >
+                      Use browser voice
+                    </button>
+                  ) : kokoroStatus === "loading" ? (
+                    <span className="font-mono text-[11px] tabular-nums text-ink-3">
+                      {Math.round(kokoroProgress.fraction * 100)}%
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-ghost border-press/60 text-ink"
+                      onClick={() => void enableAiVoice()}
+                    >
+                      Download AI Voice (~86 MB)
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-ghost border-press/60 text-ink"
+                    onClick={() => void enableAiVoice()}
+                  >
+                    Use AI Voice (Kokoro · ~86 MB)
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {kokoroStatus === "loading" ? (
+              <div className="flex flex-col gap-1" role="status" aria-live="polite">
+                <div className="h-1 w-full overflow-hidden rounded-full bg-surface">
+                  <div
+                    className="h-full bg-press transition-[width] duration-200"
+                    style={{ width: `${Math.max(3, Math.round(kokoroProgress.fraction * 100))}%` }}
+                  />
+                </div>
+                <span className="font-mono text-[10.5px] text-ink-3">{kokoroProgress.message}</span>
+              </div>
+            ) : browserVoiceIsRobotic ? (
+              <p className="m-0 text-[11.5px] text-ink-3">
+                This browser only exposes robotic system voices. Click{" "}
+                <strong className="font-medium text-ink-2">Use AI Voice</strong> for natural
+                human-like narration (one-time cached download, runs locally).
+              </p>
+            ) : null}
+          </section>
+
           {/* Progress */}
           {sessionActive && lines.length > 0 ? (
             <div className="flex items-center gap-3 px-0.5 font-mono text-[12px] tabular-nums text-ink-2">
@@ -1153,7 +1505,8 @@ export function PaceReader() {
                       setRawSource(null);
                       setRenderedText(null);
                       setOcrWarnings([]);
-                      setStatus("Example loaded — press Start reading.", "ok");
+                      applyPreset("study", true);
+                      setStatus("Example loaded (Study pace — reads symbols & indent).", "ok");
                     }}
                   >
                     Load example
@@ -1231,39 +1584,109 @@ export function PaceReader() {
                   />
                 </label>
 
-                <label className="flex flex-col gap-1">
-                  <span className="text-[12px] text-ink-2">
-                    Pitch <output className="ml-1 font-mono text-ink">{pitch.toFixed(1)}</output>
-                  </span>
-                  <input
-                    type="range"
-                    min="0.5"
-                    max="2"
-                    step="0.05"
-                    value={pitch}
-                    onChange={(e) => setPitch(Number(e.target.value))}
-                    className="accent-[var(--pri)]"
-                  />
-                </label>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[12px] text-ink-2">Voice engine</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (sessionActive) cancelSpeech();
+                        setEngine("browser");
+                      }}
+                      className={`flex-1 rounded-desk border px-3 py-1.5 font-mono text-[11.5px] ${
+                        engine === "browser"
+                          ? "border-rule bg-tray font-semibold text-ink"
+                          : "border-line text-ink-3 hover:text-ink"
+                      }`}
+                    >
+                      Browser voice
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (kokoroStatus === "ready") setEngine("kokoro");
+                        else void enableAiVoice();
+                      }}
+                      className={`flex-1 rounded-desk border px-3 py-1.5 font-mono text-[11.5px] ${
+                        engine === "kokoro"
+                          ? "border-rule bg-tray font-semibold text-ink"
+                          : "border-line text-ink-3 hover:text-ink"
+                      }`}
+                    >
+                      AI Neural · Kokoro-82M
+                    </button>
+                  </div>
+                </div>
 
-                <label className="flex flex-col gap-1">
-                  <span className="text-[12px] text-ink-2">Voice</span>
-                  <select
-                    value={voiceURI}
-                    onChange={(e) => setVoiceURI(e.target.value)}
-                    className="border border-line bg-tray px-2.5 py-1.5 text-[13px] text-ink"
-                  >
-                    {voices.length === 0 ? (
-                      <option value="">Default browser voice</option>
-                    ) : (
-                      voices.map((v) => (
-                        <option key={v.voiceURI} value={v.voiceURI}>
-                          {v.name} ({v.lang}){v.localService ? "" : " ☁"}
+                {engine === "kokoro" ? (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[12px] text-ink-2">
+                      AI Voice{" "}
+                      <span className="font-mono text-[10.5px] text-ink-3">
+                        ({selectedKokoroInfo?.accent ?? "US"} ·{" "}
+                        {selectedKokoroInfo?.gender ?? "Female"})
+                      </span>
+                    </span>
+                    <select
+                      value={kokoroVoice}
+                      onChange={(e) => {
+                        prefetchRef.current = null;
+                        setKokoroVoice(e.target.value as KokoroVoiceId);
+                      }}
+                      className="rounded-desk border border-line bg-tray px-2.5 py-1.5 text-[13px] text-ink"
+                    >
+                      {KOKORO_VOICES.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} ({v.accent} · {v.note})
                         </option>
-                      ))
-                    )}
-                  </select>
-                </label>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[12px] text-ink-2">
+                        Pitch{" "}
+                        <output className="ml-1 font-mono text-ink">{pitch.toFixed(1)}</output>
+                      </span>
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="2"
+                        step="0.05"
+                        value={pitch}
+                        onChange={(e) => setPitch(Number(e.target.value))}
+                        className="accent-[var(--pri)]"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[12px] text-ink-2">
+                        Browser voice (ranked by quality)
+                      </span>
+                      <select
+                        value={voiceURI}
+                        onChange={(e) => setVoiceURI(e.target.value)}
+                        className="rounded-desk border border-line bg-tray px-2.5 py-1.5 text-[13px] text-ink"
+                      >
+                        {voices.length === 0 ? (
+                          <option value="">Default browser voice</option>
+                        ) : (
+                          voices.map((v) => (
+                            <option key={v.voiceURI} value={v.voiceURI}>
+                              {v.name} ({v.lang})
+                              {isLikelyRoboticVoice(v)
+                                ? " · robotic"
+                                : v.localService
+                                  ? ""
+                                  : " · cloud"}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </label>
+                  </>
+                )}
 
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[12px] text-ink-2">Advance mode</span>
@@ -1317,8 +1740,8 @@ export function PaceReader() {
           </section>
 
           <p className="m-0 text-center font-mono text-[11px] text-ink-3">
-            100% local &amp; offline-ready — voice uses your browser&apos;s Web Speech API and
-            handwritten/scanned OCR runs on-device via WebAssembly (no uploads, no API keys).
+            No uploads, no API keys — OCR runs on-device via WebAssembly. Browser voices stay local;
+            opt-in AI Voice downloads Kokoro-82M (~86 MB) once from Hugging Face and caches it here.
           </p>
         </div>
       </main>
