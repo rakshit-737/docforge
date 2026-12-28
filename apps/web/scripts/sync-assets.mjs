@@ -10,9 +10,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const APP = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
@@ -42,6 +44,30 @@ copyFileSync(pagedSrc, join(APP, "lib", "vendor", "paged.cjs"));
 const pdfWorker = pkgFile("pdfjs-dist", "build", "pdf.worker.min.mjs");
 if (existsSync(pdfWorker)) {
   copyFileSync(pdfWorker, join(PUB, "pdf.worker.min.mjs"));
+}
+
+/* Stage Tesseract OCR worker, LSTM WASM cores, and English traineddata so
+   handwritten / scanned PDF reading runs 100% same-origin (CSP + offline). */
+{
+  const ocrDir = join(PUB, "ocr");
+  mkdirSync(ocrDir, { recursive: true });
+  const tessWorker = pkgFile("tesseract.js", "dist", "worker.min.js");
+  if (existsSync(tessWorker)) copyFileSync(tessWorker, join(ocrDir, "worker.min.js"));
+  const tessPkg = pkgFile("tesseract.js", "package.json");
+  if (existsSync(tessPkg)) {
+    const reqFromTess = createRequire(realpathSync(tessPkg));
+    const coreDir = dirname(reqFromTess.resolve("tesseract.js-core/package.json"));
+    for (const f of [
+      "tesseract-core-lstm.wasm.js",
+      "tesseract-core-simd-lstm.wasm.js",
+      "tesseract-core-relaxedsimd-lstm.wasm.js",
+    ]) {
+      const src = join(coreDir, f);
+      if (existsSync(src)) copyFileSync(src, join(ocrDir, f));
+    }
+  }
+  const engData = pkgFile("@tesseract.js-data", "eng", "4.0.0_best_int", "eng.traineddata.gz");
+  if (existsSync(engData)) copyFileSync(engData, join(ocrDir, "eng.traineddata.gz"));
 }
 
 /* KaTeX's stylesheet with every woff2 inlined — what the standalone-HTML
@@ -121,4 +147,4 @@ buildSync({
   outfile: join(PUB, "sw.js"),
 });
 
-console.log(`[sync-assets] doc.css, fonts/, fonts.css, pdf.worker, sw.js (${swRev}) staged`);
+console.log(`[sync-assets] doc.css, fonts/, fonts.css, pdf.worker, ocr/, sw.js (${swRev}) staged`);

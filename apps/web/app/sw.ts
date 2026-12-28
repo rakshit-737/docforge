@@ -16,6 +16,7 @@ const PAGES_CACHE = `docforge-pages-${REV}`;
 const SURFACE_CACHE = `docforge-surface-${REV}`;
 const BUILD_CACHE = "docforge-build";
 const FONT_CACHE = "docforge-fonts";
+const OCR_CACHE = "docforge-ocr";
 
 const serwist = new Serwist({
   skipWaiting: true,
@@ -42,6 +43,11 @@ const serwist = new Serwist({
       handler: new CacheFirst({ cacheName: FONT_CACHE }),
     },
     {
+      // Tesseract worker, WASM cores, and traineddata — cached lazily on first OCR run
+      matcher: ({ url }) => url.pathname.startsWith("/ocr/"),
+      handler: new CacheFirst({ cacheName: OCR_CACHE }),
+    },
+    {
       // everything else same-origin (doc.css, fonts.css, icons, manifest, pdf worker)
       matcher: ({ url }) => url.origin === self.location.origin,
       handler: new StaleWhileRevalidate({ cacheName: SURFACE_CACHE }),
@@ -56,7 +62,7 @@ self.addEventListener("install", (event) => {
   };
   event.waitUntil(
     Promise.all([
-      warm(PAGES_CACHE, ["/", "/studio", "/pdf"]),
+      warm(PAGES_CACHE, ["/", "/studio", "/pdf", "/read"]),
       warm(SURFACE_CACHE, [
         "/doc.css",
         "/fonts.css",
@@ -71,7 +77,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const keep = new Set([PAGES_CACHE, SURFACE_CACHE, BUILD_CACHE, FONT_CACHE]);
+  const keep = new Set([PAGES_CACHE, SURFACE_CACHE, BUILD_CACHE, FONT_CACHE, OCR_CACHE]);
   event.waitUntil(
     caches
       .keys()

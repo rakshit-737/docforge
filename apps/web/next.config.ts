@@ -23,7 +23,7 @@ import type { NextConfig } from "next";
                         as data: URLs */
 const csp = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' blob:",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
   "style-src 'self' 'unsafe-inline' blob:",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -73,6 +73,7 @@ const nextConfig: NextConfig = {
       },
       { source: "/fonts/:path*", headers: immutable },
       { source: "/lettering/:path*", headers: immutable },
+      { source: "/ocr/:path*", headers: immutable },
       { source: "/doc.css", headers: surfaceCache },
       { source: "/fonts.css", headers: surfaceCache },
       { source: "/katex-inline.css", headers: surfaceCache },
