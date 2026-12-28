@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ToastRack } from "@/components/find-bar";
+import { SoundControl } from "@/components/sound-control";
 import { toast } from "@/lib/find";
 import {
   detectIndentUnit,
@@ -727,6 +728,7 @@ export function PaceReader() {
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <SoundControl />
           <Link href="/pdf" className="btn-quiet">
             Bench
           </Link>

@@ -46,6 +46,7 @@ import { OutlinePanel, useRenderTick } from "./outline-panel";
 import { stashBenchFile } from "./pdf-bench";
 import { PreviewDeck } from "./preview-deck";
 import { SettingsDrawer, useSettingsDrawer } from "./settings-drawer";
+import { SoundControl } from "./sound-control";
 import { SourcePane } from "./source-pane";
 import { TemplatesMenu } from "./templates-menu";
 import { FormatToolbar } from "./toolbar";
@@ -897,6 +898,7 @@ export function StudioShell() {
           <button type="button" className="btn-quiet" onClick={() => setHelpOpen(true)}>
             Help
           </button>
+          <SoundControl />
           <MastheadThemeButton />
         </div>
       </header>

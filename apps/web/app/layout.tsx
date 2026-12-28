@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import { OfflineBanner } from "@/components/offline-banner";
+import { SoundBootstrap } from "@/components/sound-control";
 import { SwRegister } from "@/components/sw-register";
 
 export const metadata: Metadata = {
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <link rel="stylesheet" href="/fonts.css" />
       </head>
       <body>
+        <SoundBootstrap />
         <SwRegister />
         <OfflineBanner />
         {children}

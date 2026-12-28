@@ -41,6 +41,7 @@ import { ToastRack } from "@/components/find-bar";
 import { downloadBlob } from "@/lib/exports";
 import { toast } from "@/lib/find";
 import { stashReadPayload } from "@/lib/read-handoff";
+import { SoundControl } from "./sound-control";
 import { ZoomCluster } from "./zoom-cluster";
 
 /* ---------------- module-level state (survives route remounts) ---------------- */
@@ -734,6 +735,7 @@ export function PdfBench() {
         <span className="font-display text-xl font-bold tracking-tight text-ink">DocForge</span>
         <span className="border-l border-line pl-3 font-mono text-xs text-ink-2">PDF bench</span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <SoundControl />
           <button
             type="button"
             className="btn-ghost disabled:opacity-60"
