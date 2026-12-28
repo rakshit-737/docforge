@@ -1,1030 +1,886 @@
 /* ============================================================
-   The drawing sheet — the landing page's own world.
-
-   The landing is one engineering drawing set, printed as a
-   cyanotype: the finished A4 page is the part being drawn, its
-   margins and furniture are dimensioned in millimetres, and the
-   product's facts live in the title block. The page itself is
-   set in the product's own document stylesheet (doc.css) so
-   what is drawn is what the studio prints.
-
-   Every rule is nested under .sheet-root — the studio keeps the
-   copy desk (globals.css), and nothing in this file reaches it.
+   landing.css — Dark Swiss-Cyanotype (Templates C + D fusion).
+   Deep blueprint navy-obsidian ground, crisp hairline Swiss grid,
+   vermilion stamp red accent, zero horizontal overflow across
+   desktop, tablet, and mobile viewports.
    ============================================================ */
 
-.sheet-root {
-  /* the cyanotype ground with a lightweight blueprint vignette */
-  --cy: #103474;
-  --ln: #e7edf9;
-  --ln-soft: rgba(231, 237, 249, 0.42);
-  --ln-faint: rgba(231, 237, 249, 0.18);
-  --tx: #f3f6fc;
-  --tx-2: #bccbea;
-  /* the check-print stamp — the one red */
-  --stamp: #c8361f;
-  --stamp-2: #a52a15;
-  --body: "DocForge Inter", "DocForge Sans", "Segoe UI", system-ui, sans-serif;
-  --letter: "DocForge Montserrat", "DocForge Inter", sans-serif;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
-  /* the drawing's scale: 1 CSS px of the A4 page = 1 px at 96 dpi, scaled down to fit */
-  --pz: 0.47;
-  --dw: 1320px;
-  --dh: 1285px;
-  --dim-fs: 26px;
-  --dim-fs-2: 17px;
+.lp-root {
+  --lp-bg: #050d1c;
+  --lp-bg-2: #08152b;
+  --lp-panel: rgba(7, 20, 42, 0.86);
+  --lp-ln: rgba(214, 228, 255, 0.52);
+  --lp-ln-soft: rgba(214, 228, 255, 0.2);
+  --lp-grid: rgba(182, 208, 255, 0.06);
+  --lp-grid-maj: rgba(182, 208, 255, 0.11);
+  --lp-tx: #f3f7ff;
+  --lp-tx-2: #b9cae8;
+  --lp-tx-3: #839bc7;
+  --lp-red: #dc3b24;
+  --lp-red-h: #bd2f1b;
+  --lp-paper: #fcfbf7;
+  --lp-paper-ink: #161b26;
+  --lp-sans: "DocForge Inter", "DocForge Sans", system-ui, sans-serif;
+  --lp-display: "DocForge Montserrat", "DocForge Inter", sans-serif;
+  --lp-serif: "DocForge Serif", Georgia, serif;
+  --lp-mono: "DocForge Mono", ui-monospace, monospace;
 
-  background-color: var(--cy);
+  min-height: 100dvh;
+  background-color: var(--lp-bg);
   background-image:
-    radial-gradient(ellipse 85% 55% at 50% 18%, rgba(255, 255, 255, 0.06), transparent 72%),
-    radial-gradient(ellipse 75% 55% at 50% 78%, rgba(4, 14, 40, 0.18), transparent 76%);
-  color: var(--tx);
-  font-family: var(--body);
-  font-size: 15px;
-  line-height: 1.45;
+    radial-gradient(60% 45% at 78% 12%, rgba(44, 108, 214, 0.2), transparent 70%),
+    radial-gradient(45% 40% at 15% 8%, rgba(220, 59, 36, 0.08), transparent 72%),
+    linear-gradient(var(--lp-grid-maj) 1px, transparent 1px),
+    linear-gradient(90deg, var(--lp-grid-maj) 1px, transparent 1px),
+    linear-gradient(var(--lp-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--lp-grid) 1px, transparent 1px);
+  background-size:
+    auto,
+    auto,
+    192px 192px,
+    192px 192px,
+    48px 48px,
+    48px 48px;
+  color: var(--lp-tx);
+  font-family: var(--lp-sans);
   overflow-x: clip;
+  padding: 18px;
+}
 
-  @media (max-width: 1366px) {
-    & {
-      --pz: 0.42;
-    }
-  }
-  @media (max-width: 1240px) {
-    & {
-      --pz: 0.33;
-    }
-  }
-  @media (max-height: 820px) {
-    & {
-      --pz: 0.4;
-    }
-  }
+.lp-root a {
+  color: inherit;
+  text-decoration: none;
+}
 
-  & ::selection {
-    background: rgba(231, 237, 249, 0.28);
-  }
-  & a {
-    color: inherit;
-  }
-  & a:focus-visible,
-  & button:focus-visible {
-    outline: 2px solid var(--ln);
-    outline-offset: 3px;
-  }
+.lp-frame {
+  max-width: 1400px;
+  margin: 0 auto;
+  border: 1px solid var(--lp-ln);
+  background: rgba(6, 15, 32, 0.68);
+  backdrop-filter: blur(2px);
+}
 
-  /* Lettering — upright ISO caps, tracked as on the sheet. */
-  .lt {
-    font-family: var(--letter);
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-  }
-  .lt-i {
-    font-style: italic;
-    text-transform: none;
-    letter-spacing: 0.02em;
-  }
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
+/* ---------- Top Grid Bar ---------- */
+.lp-topbar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: stretch;
+  border-bottom: 1px solid var(--lp-ln);
+}
 
-  /* ---------- the sheet and its frame ---------- */
-  .sheet {
-    position: relative;
-    flex: none; /* a flex item of the scrolling shell: never shrink to the viewport */
-    padding: 14px;
-    min-height: 100dvh;
-    display: flex;
-  }
-  .sheet + .sheet {
-    padding-top: 0;
-  }
-  .sheet-frame {
-    position: relative;
-    flex: 1;
-    border: 1px solid var(--ln-soft); /* the trim line */
-    padding: 22px; /* the zone gutter */
-    display: flex;
-  }
-  .sheet-frame::after {
-    /* the drawing frame */
-    content: "";
-    position: absolute;
-    inset: 20px;
-    border: 2px solid var(--ln);
-    pointer-events: none;
-  }
-  /* zone references in the gutter: 1–8 across, A–F down */
-  .zones {
-    position: absolute;
-    display: flex;
-    font-size: 11px;
-    letter-spacing: 0.1em;
-    color: var(--tx-2);
-    pointer-events: none;
-    user-select: none;
-  }
-  .zones span {
-    flex: 1;
-    text-align: center;
-    position: relative;
-  }
-  .zones-x {
-    left: 21px;
-    right: 21px;
-    height: 20px;
-    line-height: 20px;
-  }
-  .zones-x.top {
-    top: 0;
-  }
-  .zones-x.bottom {
-    bottom: 0;
-  }
-  .zones-x span + span::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 4px;
-    bottom: 4px;
-    border-left: 1px solid var(--ln-soft);
-  }
-  .zones-y {
-    top: 21px;
-    bottom: 21px;
-    width: 20px;
-    flex-direction: column;
-  }
-  .zones-y.left {
-    left: 0;
-  }
-  .zones-y.right {
-    right: 0;
-  }
-  .zones-y span {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .zones-y span + span::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 4px;
-    right: 4px;
-    border-top: 1px solid var(--ln-soft);
-  }
-  /* centring marks at the four mid-edges */
-  .cmark {
-    position: absolute;
-    background: var(--ln);
-    pointer-events: none;
-  }
-  .cmark.t,
-  .cmark.b {
-    left: 50%;
-    width: 2px;
-    height: 22px;
-    margin-left: -1px;
-  }
-  .cmark.t {
-    top: 0;
-  }
-  .cmark.b {
-    bottom: 0;
-  }
-  .cmark.l,
-  .cmark.r {
-    top: 50%;
-    height: 2px;
-    width: 22px;
-    margin-top: -1px;
-  }
-  .cmark.l {
-    left: 0;
-  }
-  .cmark.r {
-    right: 0;
-  }
+.lp-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 24px;
+  border-right: 1px solid var(--lp-ln-soft);
+  font-family: var(--lp-display);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.12em;
+}
 
-  .sheet-body {
-    position: relative;
-    flex: 1;
-    display: grid;
-    gap: 26px 32px;
-    padding: 18px 22px 14px;
-    min-width: 0;
-  }
+.lp-brand-mark {
+  width: 11px;
+  height: 11px;
+  background: var(--lp-red);
+  flex: none;
+}
 
-  /* ---------- sheet 1: general arrangement ---------- */
-  .ga {
-    grid-template-columns: minmax(0, 1fr) minmax(340px, 50%);
-    grid-template-rows: auto 1fr auto;
-    gap: 16px 28px;
-  }
-  .ga .drawing-wrap {
-    grid-column: 1;
-    grid-row: 1 / 4;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 0;
-  }
-  .ga .head {
-    grid-column: 2;
-    grid-row: 1;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
+.lp-brand small {
+  font-family: var(--lp-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: var(--lp-tx-3);
+  border: 1px solid var(--lp-ln-soft);
+  padding: 1px 6px;
+}
 
-  .name {
-    margin: 0;
-    font-family: var(--letter);
-    font-weight: 400;
-    font-size: clamp(64px, 6.8vw, 96px);
-    line-height: 0.92;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
-    color: var(--tx);
-  }
-  .sub {
-    margin: 14px 0 0;
-    font-size: 12px;
-    letter-spacing: 0.16em;
-    color: var(--tx-2);
-  }
-  .hook {
-    margin: 14px 0 0;
-    font-size: clamp(20px, 1.7vw, 26px);
-    line-height: 1.3;
-    max-width: 30ch;
-    text-wrap: balance;
-    font-family: var(--body);
-    font-weight: 600;
-    text-transform: none;
-    letter-spacing: 0.02em;
-  }
-  .notes {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    counter-reset: note;
-    max-width: 66ch;
-    font-size: 12.5px;
-    line-height: 1.4;
-    color: var(--tx-2);
-    border-top: 1px solid var(--ln-soft);
-    font-family: var(--body);
-    text-transform: none;
-    letter-spacing: 0.01em;
-  }
-  .notes > li {
-    counter-increment: note;
-    display: grid;
-    grid-template-columns: 5.2em 1fr;
-    gap: 10px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--ln-faint);
-  }
-  .notes > li::before {
-    content: "NOTE " counter(note);
-    color: var(--tx);
-    letter-spacing: 0.14em;
-    font-size: 11px;
-    line-height: 1.7;
-    font-family: var(--letter);
-    text-transform: uppercase;
-  }
-  .notes b {
-    color: var(--tx);
-    font-weight: 400;
-  }
-  .ga .notes {
-    grid-column: 2;
-    grid-row: 2;
-    align-self: start;
-  }
+.lp-nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 24px;
+  font-family: var(--lp-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--lp-tx-2);
+}
 
-  /* ---------- the drawing ---------- */
-  .drawing-box {
-    position: relative;
-    width: calc(var(--dw) * var(--pz));
-    height: calc(var(--dh) * var(--pz));
-    flex: none;
-    overflow: hidden;
-  }
-  .drawing {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 1320px;
-    height: 1285px;
-    transform: scale(var(--pz));
-    transform-origin: top left;
-  }
-  .dims {
-    position: absolute;
-    inset: 0;
-    width: 1320px;
-    height: 1285px;
-    overflow: visible;
-    color: var(--ln);
-    font-family: var(--letter);
-    fill: var(--tx);
-    pointer-events: none;
-  }
-  .dims text {
-    font-size: var(--dim-fs);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-  .dims text.s {
-    font-size: var(--dim-fs-2);
-    fill: var(--tx-2);
-  }
-  /* ISO line weights: thick for dimension lines, thin for extension lines
-     and leaders — both crisp at every zoom the sheet ships at */
-  .dims .dl {
-    stroke: currentColor;
-    stroke-width: 3.5;
-    fill: none;
-  }
-  .dims .xl {
-    stroke: currentColor;
-    stroke-width: 2;
-  }
-  .dims .pt {
-    fill: currentColor;
-  }
-  /* the sheet shows its work once: extension lines first, dimension lines,
-     then the lettering. Only the change is animated — with animations dead
-     (reduced motion) every line is simply there. */
-  .dims .dl,
-  .dims .xl {
-    animation: df-draw 0.55s var(--ease) both;
-  }
-  .dims .xl {
-    animation-delay: 0.15s;
-  }
-  .dims .dl {
-    animation-delay: 0.45s;
-  }
-  .dims text,
-  .dims .pt {
-    animation: df-fade 0.4s var(--ease) both;
-    animation-delay: 0.9s;
-  }
-  .dims .g2 .xl {
-    animation-delay: 0.35s;
-  }
-  .dims .g2 .dl {
-    animation-delay: 0.65s;
-  }
-  .dims .g2 text,
-  .dims .g2 .pt {
-    animation-delay: 1.1s;
-  }
+.lp-nav a:hover {
+  color: var(--lp-tx);
+}
 
-  /* The part: an A4 sheet at 96 dpi (794 × 1123 px), in the product's own
-     document stylesheet. Paper is always white — the same law as the studio.
-     A drawn part is bounded by its outline, not lit: no shadow, a thick line. */
-  .page {
-    position: absolute;
-    left: 110px;
-    top: 90px;
-    width: 794px;
-    height: 1123px;
-    background: #fff;
-    color: #1c2128;
-    overflow: hidden;
-    outline: 2px solid var(--ln);
-    outline-offset: 6px;
-    text-transform: none;
-    letter-spacing: normal;
-  }
-  .page::after {
-    /* the assignment template's page border: thick–thin, bold, ink —
-       exactly the overlay dynamicCss() draws in the studio */
-    content: "";
-    position: absolute;
-    inset: 3mm;
-    border: 4.5pt solid #3c434e;
-    box-shadow:
-      inset 0 0 0 2.7pt #fff,
-      inset 0 0 0 4.05pt #3c434e;
-    pointer-events: none;
-  }
-  .page .doc {
-    position: absolute;
-    left: 20mm;
-    right: 20mm;
-    top: 22mm;
-    bottom: 24mm;
-  }
-  .page .rh {
-    position: absolute;
-    top: 7mm;
-    left: 20mm;
-    font-family: var(--font-head);
-    font-size: 7.6pt;
-    letter-spacing: 0.13em;
-    text-transform: uppercase;
-    color: #828a99;
-  }
-  .page .folio {
-    position: absolute;
-    bottom: 7mm;
-    left: 0;
-    right: 0;
-    text-align: center;
-    font-family: var(--font-body);
-    font-size: 8.2pt;
-    color: #71798a;
-    font-variant-numeric: tabular-nums;
-  }
-  /* the assignment template's accent (#c2410c) as the engine's tint ramp,
-     and its faces — Times, as the template asks for */
-  .tpl-assignment {
-    --a50: #fcf6f4;
-    --a75: #fbf2ee;
-    --a100: #f8e8e2;
-    --a200: #efcec0;
-    --a300: #e4aa92;
-    --a400: #d67e5a;
-    --a500: #c2410c;
-    --a600: #ab390b;
-    --a700: #903009;
-    --a800: #742707;
-    --a900: #571d05;
-    --font-head: "Times New Roman", "DocForge Serif", Georgia, serif;
-    --font-body: "Times New Roman", "DocForge Serif", Georgia, serif;
-  }
+.lp-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 12px;
+}
 
-  /* ---------- title block ---------- */
-  /* Ruled cells on the sheet itself (no fills, so the print shows through);
-     each cell draws its top and left rule, the block its right and bottom,
-     and the outer frame comes out 2px on every side. */
-  .tb {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    border: 1px solid var(--ln);
-    border-right-width: 2px;
-    border-bottom-width: 2px;
-    font-size: 14px;
-  }
-  .tb > div {
-    border-top: 1px solid var(--ln);
-    border-left: 1px solid var(--ln);
-    padding: 5px 9px 6px;
-    min-width: 0;
-  }
-  .tb .k {
-    display: block;
-    font-size: 10px;
-    letter-spacing: 0.16em;
-    color: var(--tx-2);
-    margin-bottom: 3px;
-  }
-  .tb .v {
-    display: block;
-    color: var(--tx);
-    line-height: 1.3;
-  }
-  .tb .t3 {
-    grid-column: 1 / 3;
-  }
-  .tb .s2 {
-    grid-column: 3 / 5;
-  }
-  .tb .stampcell {
-    grid-column: 3 / 5;
-    grid-row: 2 / 4;
-    display: flex;
-    flex-direction: column;
-    background: rgba(0, 0, 0, 0.28); /* translucent: the print shows through */
-    padding-bottom: 12px;
-  }
-  .tb .links {
-    grid-column: 2 / 5;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 22px;
-  }
-  .tb .links a {
-    text-decoration: none;
-    border-bottom: 1px solid var(--ln-soft);
-    padding-bottom: 1px;
-    transition: border-color 160ms var(--ease);
-  }
-  .tb .links a:hover {
-    border-color: var(--ln);
-  }
-  .tb-compact {
-    grid-template-columns: 1fr auto auto;
-    align-self: end;
-    justify-self: end;
-    width: min(100%, 560px);
-  }
-  .ga .tb {
-    grid-column: 2;
-    grid-row: 3;
-    align-self: end;
-  }
+.lp-cta-top {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 24px;
+  background: var(--lp-red);
+  color: #fff !important;
+  font-family: var(--lp-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: background 150ms ease;
+}
 
-  /* the stamp — the one red on the sheet, printed, not drawn: a slight cant,
-     a roughened edge (the ink filter in page.tsx), uneven ink (the mask),
-     and a keyline set in from the edge by a real gap */
-  .stamp {
-    --ink: var(--stamp);
-    position: relative;
-    display: inline-block;
-    transform: rotate(-2deg);
-    color: #fff;
-    text-decoration: none;
-    white-space: nowrap;
-  }
-  .stamp-ink {
-    display: block;
-    padding: 13px 22px 12px;
-    background-color: var(--ink);
-    background-image: linear-gradient(
-      108deg,
-      rgba(255, 255, 255, 0.08) 0%,
-      transparent 34%,
-      rgba(0, 0, 0, 0.07) 68%,
-      transparent 100%
-    );
-    border-radius: 1.5px;
-    font-size: 16px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    line-height: 1;
-    box-shadow:
-      inset 0 0 0 4px var(--ink),
-      inset 0 0 0 5.5px rgba(255, 255, 255, 0.9),
-      0 2px 6px rgba(6, 18, 48, 0.28);
-    transition: background-color 160ms var(--ease);
-  }
-  .stamp:hover {
-    --ink: var(--stamp-2);
-  }
-  .stamp.big .stamp-ink {
-    font-size: clamp(18px, 2vw, 24px);
-    padding: 18px 30px 17px;
-  }
-  .tb .stampcell .stamp {
-    margin: auto;
-  }
+.lp-cta-top:hover {
+  background: var(--lp-red-h);
+}
 
-  .detail {
-    scroll-margin-top: 24px;
-  }
+/* ---------- Hero ---------- */
+.lp-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  border-bottom: 1px solid var(--lp-ln);
+}
 
-  /* ---------- sheets 2 and 3 ---------- */
-  .stack {
+.lp-hero-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+  padding: 46px 40px 36px;
+  border-right: 1px solid var(--lp-ln);
+  min-width: 0;
+}
+
+.lp-kicker {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+  font-family: var(--lp-mono);
+  font-size: 11px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--lp-tx-2);
+}
+
+.lp-kicker span:first-child {
+  color: #ff7966;
+}
+
+.lp-h1 {
+  margin: 0 0 20px;
+  font-family: var(--lp-sans);
+  font-weight: 700;
+  font-size: clamp(50px, 6.4vw, 94px);
+  line-height: 0.9;
+  letter-spacing: -0.045em;
+}
+
+.lp-accent {
+  color: var(--lp-red);
+}
+
+.lp-lead {
+  margin: 0 0 28px;
+  max-width: 48ch;
+  font-size: 16.5px;
+  line-height: 1.58;
+  color: var(--lp-tx-2);
+}
+
+.lp-quick-ctas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.lp-btn-stamp {
+  display: inline-flex;
+  align-items: center;
+  padding: 12px 22px;
+  background: var(--lp-red);
+  border: 1px solid #f4f7ff;
+  color: #fff !important;
+  font-family: var(--lp-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.35);
+  transition:
+    background 150ms ease,
+    transform 120ms ease;
+}
+
+.lp-btn-stamp:hover {
+  background: var(--lp-red-h);
+  transform: translate(-1px, -1px);
+}
+
+.lp-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  padding: 12px 18px;
+  border: 1px solid var(--lp-ln-soft);
+  color: var(--lp-tx);
+  font-family: var(--lp-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition:
+    border-color 150ms ease,
+    background 150ms ease;
+}
+
+.lp-btn-outline:hover {
+  border-color: var(--lp-ln);
+  background: rgba(214, 228, 255, 0.07);
+}
+
+.lp-btn-audio {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px dashed var(--lp-ln-soft);
+  background: transparent;
+  color: var(--lp-tx-2);
+  font-family: var(--lp-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.lp-btn-audio:hover {
+  border-color: var(--lp-ln);
+  color: var(--lp-tx);
+}
+
+.lp-btn-audio.is-on {
+  border-style: solid;
+  border-color: var(--lp-red);
+  background: rgba(220, 59, 36, 0.12);
+  color: #fff;
+}
+
+.lp-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lp-tx-3);
+}
+
+.lp-btn-audio.is-on .lp-pulse {
+  background: #ff6954;
+  box-shadow: 0 0 10px rgba(255, 105, 84, 0.8);
+}
+
+/* Route Cards */
+.lp-routes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--lp-ln-soft);
+}
+
+.lp-route {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 15px 16px;
+  border-right: 1px solid var(--lp-ln-soft);
+  background: rgba(11, 27, 54, 0.45);
+  transition: background 150ms ease;
+}
+
+.lp-route:last-child {
+  border-right: 0;
+}
+
+.lp-route:hover {
+  background: rgba(214, 228, 255, 0.08);
+}
+
+.lp-route-id {
+  font-family: var(--lp-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #ff7966;
+}
+
+.lp-route b {
+  font-size: 14px;
+  color: var(--lp-tx);
+}
+
+.lp-route small {
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--lp-tx-2);
+}
+
+/* ---------- Hero Right: Interactive Sandbox ---------- */
+.lp-hero-right {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px 32px 36px;
+  background: rgba(5, 13, 28, 0.45);
+  min-width: 0;
+}
+
+.lp-dim-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--lp-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--lp-tx-3);
+}
+
+.lp-win {
+  border: 1px solid var(--lp-ln);
+  background: #061329;
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+}
+
+.lp-win-bar {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--lp-ln-soft);
+  background: #040d1d;
+  flex-wrap: wrap;
+}
+
+.lp-tabs {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.lp-tabs button {
+  padding: 10px 14px;
+  border: 0;
+  border-right: 1px solid var(--lp-ln-soft);
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--lp-tx-3);
+  font-family: var(--lp-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.lp-tabs button:hover {
+  color: var(--lp-tx);
+}
+
+.lp-tabs button.is-active {
+  color: #fff;
+  background: rgba(214, 228, 255, 0.06);
+  border-bottom-color: var(--lp-red);
+}
+
+.lp-win-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.lp-win-tools button {
+  padding: 4px 10px;
+  border: 1px solid var(--lp-ln-soft);
+  background: rgba(214, 228, 255, 0.05);
+  color: var(--lp-tx-2);
+  font-family: var(--lp-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.lp-win-tools button:hover {
+  border-color: var(--lp-ln);
+  color: #fff;
+}
+
+.lp-win-tools .lp-open-btn {
+  background: rgba(220, 59, 36, 0.16);
+  border-color: rgba(220, 59, 36, 0.65);
+  color: #ffb8ad;
+}
+
+.lp-dual {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  min-height: 288px;
+}
+
+.lp-dual-src {
+  display: flex;
+  border-right: 1px solid var(--lp-ln-soft);
+  background: #07152c;
+}
+
+.lp-dual-src textarea {
+  width: 100%;
+  min-height: 288px;
+  padding: 16px;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: #d6e4ff;
+  font-family: var(--lp-mono);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.lp-dual-src textarea:focus {
+  outline: 1px solid var(--lp-red);
+  outline-offset: -1px;
+}
+
+.lp-dual-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px 14px;
+  background: var(--lp-paper);
+  color: var(--lp-paper-ink);
+}
+
+.lp-sheet-rh {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid #d9dce4;
+  font-family: var(--lp-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6b7382;
+}
+
+.lp-sheet-band {
+  background: #10326b;
+  color: #fff;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.lp-sheet-kicker {
+  display: block;
+  font-family: var(--lp-mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  opacity: 0.78;
+}
+
+.lp-sheet-band h3 {
+  margin: 3px 0 0;
+  font-family: var(--lp-serif);
+  font-size: 18px;
+  line-height: 1.15;
+}
+
+.lp-sheet-h2 {
+  margin: 8px 0 4px;
+  padding-left: 7px;
+  border-left: 2.5px solid var(--lp-red);
+  font-family: var(--lp-serif);
+  font-size: 12.5px;
+  color: #10326b;
+}
+
+.lp-sheet-p {
+  margin: 0 0 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #2b3342;
+}
+
+.lp-sheet-quote {
+  margin: 6px 0 8px;
+  padding: 7px 10px;
+  border-left: 2.5px solid #10326b;
+  background: #edf2fb;
+  font-size: 10.5px;
+  color: #1f2d47;
+}
+
+.lp-sheet-eq {
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  background: #eef1f7;
+  border: 1px solid #d5dbe6;
+  font-family: var(--lp-mono);
+  font-size: 11px;
+  text-align: center;
+  color: #10326b;
+}
+
+.lp-sheet-code {
+  padding: 2px 6px;
+  background: #eef1f7;
+  font-family: var(--lp-mono);
+  font-size: 10px;
+  white-space: pre-wrap;
+  color: #1c2d4a;
+}
+
+.lp-sheet-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid #d9dce4;
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--lp-mono);
+  font-size: 8.5px;
+  color: #778091;
+}
+
+/* ---------- Inline PaceReader Bar ---------- */
+.lp-voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid rgba(220, 59, 36, 0.72);
+  border-left: 4px solid var(--lp-red);
+  background: #f7f2e4;
+  color: #21304a;
+}
+
+.lp-voice-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.lp-voice-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.lp-voice-k {
+  font-family: var(--lp-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #b52d1a;
+}
+
+.lp-sym-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--lp-mono);
+  font-size: 10px;
+  color: #554f44;
+  cursor: pointer;
+}
+
+.lp-sym-toggle input {
+  accent-color: #b52d1a;
+}
+
+.lp-voice-text code {
+  display: block;
+  font-family: var(--lp-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #162642;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lp-voice-text small {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: #5d574b;
+}
+
+.lp-voice-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: none;
+}
+
+.lp-speak-btn {
+  padding: 7px 14px;
+  border: 1px solid #162642;
+  background: #b52d1a;
+  color: #fff;
+  font-family: var(--lp-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.lp-speak-btn.is-speaking {
+  background: #162642;
+}
+
+.lp-voice-link {
+  font-family: var(--lp-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #21304a !important;
+  text-decoration: underline !important;
+}
+
+/* ---------- Spec Matrix ---------- */
+.lp-matrix {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--lp-ln);
+}
+
+.lp-cell {
+  padding: 26px 28px;
+  border-right: 1px solid var(--lp-ln-soft);
+}
+
+.lp-cell:last-child {
+  border-right: 0;
+}
+
+.lp-big {
+  font-family: var(--lp-sans);
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  margin-bottom: 6px;
+  color: var(--lp-tx);
+}
+
+.lp-big span {
+  color: var(--lp-red);
+  margin-left: 2px;
+}
+
+.lp-cell p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--lp-tx-2);
+}
+
+/* ---------- 3 Modules ---------- */
+.lp-modules {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--lp-ln);
+}
+
+.lp-mod {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 32px 34px;
+  border-right: 1px solid var(--lp-ln-soft);
+}
+
+.lp-mod:last-child {
+  border-right: 0;
+}
+
+.lp-mod-tag {
+  font-family: var(--lp-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: #ff7966;
+}
+
+.lp-mod h2 {
+  margin: 0;
+  font-family: var(--lp-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.lp-mod p {
+  margin: 0;
+  flex: 1;
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--lp-tx-2);
+}
+
+.lp-mod-link {
+  margin-top: 8px;
+  align-self: flex-start;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--lp-ln);
+  font-family: var(--lp-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.lp-mod-link:hover {
+  border-bottom-color: var(--lp-red);
+  color: #fff;
+}
+
+/* ---------- Title Block Footer ---------- */
+.lp-footer {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  font-family: var(--lp-mono);
+  font-size: 11px;
+}
+
+.lp-footer > div {
+  padding: 14px 22px;
+  border-right: 1px solid var(--lp-ln-soft);
+}
+
+.lp-footer > div:last-child {
+  border-right: 0;
+}
+
+.lp-footer span {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--lp-tx-3);
+  margin-bottom: 3px;
+}
+
+.lp-footer b {
+  font-weight: 400;
+  color: var(--lp-tx-2);
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1120px) {
+  .lp-hero {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr auto;
-    gap: 26px;
   }
-  .sheet-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 8px 28px;
-    padding-bottom: 14px;
-    border-bottom: 2px solid var(--ln);
+  .lp-hero-left {
+    border-right: 0;
+    border-bottom: 1px solid var(--lp-ln);
   }
-  .sheet-head h2 {
-    margin: 0;
-    font-weight: 400;
-    font-size: clamp(30px, 3.4vw, 48px);
-    line-height: 1;
-    letter-spacing: 0.05em;
+  .lp-matrix {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .sheet-head p {
-    margin: 0;
-    color: var(--tx-2);
-    font-size: 14px;
+  .lp-cell:nth-child(2) {
+    border-right: 0;
   }
+  .lp-cell:nth-child(1),
+  .lp-cell:nth-child(2) {
+    border-bottom: 1px solid var(--lp-ln-soft);
+  }
+}
 
-  /* detail views: source at left, print at right */
-  .details {
-    display: grid;
-    gap: 30px;
-    align-content: start;
+@media (max-width: 820px) {
+  .lp-root {
+    padding: 10px;
   }
-  .detail {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0 30px;
-    align-items: stretch;
+  .lp-topbar {
+    grid-template-columns: 1fr auto;
   }
-  .detail .d-label {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 16px;
-    margin-bottom: 28px;
-    font-size: 13px;
-    color: var(--tx-2);
+  .lp-nav {
+    display: none;
   }
-  .detail .d-label b {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
+  .lp-brand {
+    border-right: 0;
+    padding: 12px 14px;
     white-space: nowrap;
-    font-weight: 400;
-    color: var(--tx);
-    font-size: 22px;
-    letter-spacing: 0.08em;
   }
-  /* the detail balloon carries its letter, as on the drawing */
-  .balloon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border: 2px solid var(--ln);
-    border-radius: 50%;
-    box-sizing: border-box;
-    font-size: 14px;
-    font-style: normal;
-    line-height: 1;
-    letter-spacing: 0;
+  .lp-brand small {
+    display: none;
   }
-  .src,
-  .print {
-    position: relative;
-    min-width: 0;
+  .lp-top-actions {
+    padding: 8px 10px 8px 0;
   }
-  .src .tag,
-  .print .tag {
-    position: absolute;
-    top: -19px;
-    left: 0;
-    font-family: var(--letter);
-    font-size: 10px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--tx-2);
+  .lp-cta-top {
+    display: none;
   }
-  .src {
-    margin: 0;
-    border: 1px solid var(--ln-soft);
-    padding: 22px 20px;
-    font-family: "DocForge Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
-    font-size: 12.5px;
-    line-height: 1.6;
-    color: var(--tx);
+  .lp-voice-text code {
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    text-transform: none;
-    letter-spacing: 0;
+    word-break: break-word;
   }
-  .print {
-    border: 1px solid var(--ln-soft);
-    padding: 24px 22px;
-    display: flex;
+  .lp-hero-left,
+  .lp-hero-right {
+    padding: 26px 18px;
+  }
+  .lp-routes,
+  .lp-dual,
+  .lp-modules,
+  .lp-footer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lp-route,
+  .lp-mod,
+  .lp-footer > div {
+    border-right: 0;
+    border-bottom: 1px solid var(--lp-ln-soft);
+  }
+  .lp-route:last-child,
+  .lp-mod:last-child,
+  .lp-footer > div:last-child {
+    border-bottom: 0;
+  }
+  .lp-dual-src {
+    border-right: 0;
+    border-bottom: 1px solid var(--lp-ln-soft);
+  }
+  .lp-dual-src textarea {
+    min-height: 150px;
+  }
+  .lp-matrix {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lp-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--lp-ln-soft);
+  }
+  .lp-cell:last-child {
+    border-bottom: 0;
+  }
+  .lp-voice-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .lp-voice-actions {
+    flex-direction: row;
     align-items: center;
-  }
-  .print .paper {
-    width: 100%;
-    min-width: 0;
-    overflow-x: auto;
-    background: #fff;
-    color: #1c2128;
-    padding: 18px 22px;
-    outline: 1.5px solid var(--ln);
-    outline-offset: 5px;
-    text-transform: none;
-    letter-spacing: normal;
-  }
-  .print .doc .content > :last-child {
-    margin-bottom: 0;
-  }
-  .print .doc .toc-wrap {
-    break-after: auto;
-  }
-  .print .doc .katex-display {
-    overflow: auto hidden;
-  }
-
-  /* parts list and revisions — ruled tables in lettering */
-  .parts,
-  .revs {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 14px;
-    line-height: 1.4;
-  }
-  .parts th,
-  .revs th {
-    text-align: left;
-    font-weight: 400;
-    font-size: 10px;
-    letter-spacing: 0.16em;
-    color: var(--tx-2);
-    padding: 0 12px 8px 0;
-    border-bottom: 2px solid var(--ln);
-  }
-  .parts td,
-  .revs td {
-    padding: 10px 12px 10px 0;
-    border-bottom: 1px solid var(--ln-faint);
-    vertical-align: top;
-  }
-  .parts td.n,
-  .revs td.n {
-    width: 3.5em;
-    color: var(--tx-2);
-    font-variant-numeric: tabular-nums;
-  }
-  .parts td.q {
-    width: 3.5em;
-    color: var(--tx-2);
-  }
-  .parts td.d {
-    width: 30%;
-    color: var(--tx);
-  }
-  .parts td.m,
-  .revs td.m {
-    color: var(--tx-2);
-    text-transform: none;
-    letter-spacing: 0.02em;
-  }
-  .parts td.m b,
-  .revs td.m b {
-    font-weight: 400;
-    color: var(--tx);
-  }
-  .bom {
-    display: grid;
-    grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
-    gap: 28px 44px;
-    align-content: start;
-  }
-  .bom h3 {
-    margin: 0 0 12px;
-    font-weight: 400;
-    font-size: 12px;
-    letter-spacing: 0.16em;
-    color: var(--tx-2);
-  }
-  .close {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 22px 40px;
-    align-items: center;
-    padding-top: 26px;
-    border-top: 2px solid var(--ln);
-  }
-  .close p {
-    margin: 0;
-  }
-  .close .big-line {
-    font-size: clamp(22px, 2.6vw, 36px);
-    line-height: 1.15;
-    max-width: 26ch;
-    text-wrap: balance;
-  }
-  .close .alt {
-    margin-top: 12px;
-    font-size: 13px;
-    color: var(--tx-2);
-  }
-  .close .alt a {
-    color: var(--tx);
-    text-decoration: none;
-    border-bottom: 1px solid var(--ln-soft);
-  }
-  .close .alt a:hover {
-    border-color: var(--ln);
-  }
-  .footline {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 8px 20px;
-    font-size: 11px;
-    letter-spacing: 0.16em;
-    color: var(--tx-2);
-  }
-
-  /* short desks (1366 × 768 laptops): the same sheet, set smaller, so the
-     title block and its stamp stay inside the first viewport */
-  @media (min-width: 1101px) and (max-height: 820px) {
-    .sheet-body {
-      padding: 18px 22px 14px;
-    }
-    .ga {
-      gap: 16px 28px;
-    }
-    .name {
-      font-size: clamp(52px, 5.6vw, 78px);
-    }
-    .sub {
-      margin-top: 8px;
-    }
-    .hook {
-      margin-top: 12px;
-      font-size: 19px;
-    }
-    .notes > li {
-      padding: 4px 0;
-    }
-    .tb {
-      font-size: 12px;
-    }
-    .tb > div {
-      padding: 4px 8px 5px;
-    }
-    .stamp-ink {
-      padding: 11px 18px 10px;
-      font-size: 15px;
-    }
-  }
-
-  /* ---------- narrower sheets ---------- */
-  @media (max-width: 1100px) {
-    & {
-      --pz: 0.56;
-    }
-    .ga {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto auto auto;
-    }
-    .ga .head {
-      grid-column: 1;
-      grid-row: 1;
-    }
-    .ga .drawing-wrap {
-      grid-column: 1;
-      grid-row: 2;
-    }
-    .ga .notes {
-      grid-column: 1;
-      grid-row: 3;
-      max-width: none;
-    }
-    .ga .tb {
-      grid-column: 1;
-      grid-row: 4;
-    }
-    .bom {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  @media (max-width: 900px) {
-    & {
-      --pz: 0.46;
-    }
-  }
-  @media (max-width: 760px) {
-    & {
-      /* the drawing without its right-hand callouts: the 1000 px that hold
-         the page and its dimensions, clipped from the same 1320 px canvas
-         so every line stays registered to the page */
-      --pz: 0.31;
-      --dw: 1000px;
-      --dim-fs: 40px;
-      --dim-fs-2: 30px;
-    }
-    .sheet {
-      padding: 10px;
-      min-height: 0;
-    }
-    .sheet-frame {
-      padding: 16px;
-    }
-    .sheet-frame::after {
-      inset: 14px;
-    }
-    .zones-x {
-      left: 15px;
-      right: 15px;
-      height: 14px;
-      line-height: 14px;
-      font-size: 9px;
-    }
-    .zones-y {
-      top: 15px;
-      bottom: 15px;
-      width: 14px;
-      font-size: 9px;
-    }
-    .cmark.t,
-    .cmark.b {
-      height: 16px;
-    }
-    .cmark.l,
-    .cmark.r {
-      width: 16px;
-    }
-    .sheet-body {
-      padding: 18px 12px 14px;
-      gap: 22px;
-    }
-    .dims .callouts {
-      display: none;
-    }
-    .dims .vd {
-      /* the 22/24 numerals move outboard of their dimension line, clear of
-         the page outline and the extension-line ends */
-      transform: translateX(46px);
-    }
-    .dims .dl {
-      stroke-width: 5;
-    }
-    .dims .xl {
-      stroke-width: 3.5;
-    }
-    .name {
-      font-size: clamp(52px, 17vw, 72px);
-    }
-    .hook {
-      margin-top: 18px;
-    }
-    .notes {
-      font-size: 13px;
-    }
-    .notes > li {
-      grid-template-columns: 1fr;
-      gap: 2px;
-    }
-    .tb {
-      grid-template-columns: 1fr 1fr;
-      font-size: 13px;
-    }
-    .tb .t3,
-    .tb .s2,
-    .tb .links,
-    .tb .stampcell {
-      grid-column: 1 / -1;
-    }
-    .tb .stampcell {
-      grid-row: auto;
-    }
-    .tb-compact {
-      grid-template-columns: 1fr 1fr;
-      width: 100%;
-    }
-    .detail {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 30px;
-    }
-    .parts thead {
-      display: none;
-    }
-    .parts tr {
-      display: grid;
-      grid-template-columns: 2.6em 2.6em minmax(0, 1fr);
-      padding: 8px 0;
-      border-bottom: 1px solid var(--ln-faint);
-    }
-    .parts td {
-      border: 0;
-      padding: 2px 8px 2px 0;
-    }
-    .parts td.d {
-      width: auto;
-    }
-    .parts td.m {
-      grid-column: 1 / -1;
-      padding-top: 4px;
-    }
-    .close {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  @media (max-width: 400px) {
-    & {
-      --pz: 0.29;
-    }
   }
 }
 
-@keyframes df-draw {
-  from {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 0;
-  }
-}
-@keyframes df-fade {
-  from {
-    opacity: 0;
+@media (prefers-reduced-motion: reduce) {
+  .lp-btn-stamp,
+  .lp-cta-top,
+  .lp-route {
+    transition: none;
   }
 }
