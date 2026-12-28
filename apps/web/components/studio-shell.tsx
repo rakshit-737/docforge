@@ -4,6 +4,7 @@
    help, toasts, persistence and the ports of exit. */
 import { EditorView } from "@codemirror/view";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -807,44 +808,48 @@ export function StudioShell() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-shell="">
-      {/* masthead — the serif nameplate over a double ink rule */}
+      {/* masthead — quiet editorial single hairline with vermilion dot */}
       <header
         data-chrome=""
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-4 border-double border-rule bg-desk px-4 py-2"
+        className="flex items-center gap-x-3 gap-y-1 border-b border-line bg-desk px-3 py-2 min-[900px]:flex-wrap min-[900px]:px-4"
       >
-        <Link href="/" className="font-display text-xl font-bold tracking-tight text-ink">
+        <Link
+          href="/"
+          className="inline-flex shrink-0 items-center gap-2 font-display text-[19px] font-bold tracking-tight text-ink"
+        >
+          <span className="h-[7px] w-[7px] rounded-full bg-press" aria-hidden="true" />
           DocForge
         </Link>
-        <MastheadTitle />
-        {openFile ? (
-          <span
-            className="max-w-48 truncate font-mono text-[11.5px] text-ink-3"
-            title={`Save writes straight back to “${openFile}”`}
+        <div className="hidden min-w-0 items-center gap-3 min-[900px]:flex">
+          <MastheadTitle />
+          {openFile ? (
+            <span
+              className="max-w-48 truncate font-mono text-[11.5px] text-ink-3"
+              title={`Save writes straight back to “${openFile}”`}
+            >
+              {openFile}
+            </span>
+          ) : null}
+          {/* The autosave stamp is also the door to the timeline: the moment a
+              reader wonders "when was that saved?" is the moment they want the
+              earlier states (§8.1). */}
+          <button
+            type="button"
+            className="shrink-0 font-mono text-[11.5px] text-ink-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
+            onClick={() => setVersionsOpen(true)}
+            title="Version history — earlier states of this document"
           >
-            {openFile}
-          </span>
-        ) : null}
-        {/* The autosave stamp is also the door to the timeline: the moment a
-            reader wonders "when was that saved?" is the moment they want the
-            earlier states (§8.1). */}
-        <button
-          type="button"
-          className="font-mono text-[11.5px] text-ink-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
-          onClick={() => setVersionsOpen(true)}
-          title="Version history — earlier states of this document"
-        >
-          <span aria-live="polite">{savedStamp ? `saved ${savedStamp}` : "version history"}</span>
-        </button>
+            <span aria-live="polite">{savedStamp ? `saved ${savedStamp}` : "history"}</span>
+          </button>
+        </div>
 
-        {/* Hierarchy answers "what do I click first" (§7.2): the file-ops tray
-            holds the small verbs, the products stand apart with ONE red plate,
-            and the utilities recede to quiet ink. */}
-        <div className="ml-auto flex flex-wrap items-center gap-2.5">
+        {/* Desktop controls (>=900px) */}
+        <div className="ml-auto hidden flex-wrap items-center gap-2 min-[900px]:flex">
           <DocumentsMenu />
           <TemplatesMenu onApply={handleTemplate} />
           <fieldset
             aria-label="Project"
-            className="m-0 flex items-center gap-px rounded-none border border-line bg-surface p-0.5"
+            className="m-0 flex items-center gap-px rounded-desk border border-line bg-surface p-0.5"
           >
             <button
               type="button"
@@ -870,7 +875,7 @@ export function StudioShell() {
               New
             </button>
           </fieldset>
-          <span className="h-5 w-px bg-line" aria-hidden />
+          <span className="h-4 w-px bg-line" aria-hidden />
           <button type="button" className="btn-ghost" onClick={doExportPdf}>
             PDF
           </button>
@@ -878,11 +883,11 @@ export function StudioShell() {
             type="button"
             onClick={doExportDocx}
             disabled={exporting}
-            className="border border-rule bg-press px-3 py-1.5 font-mono text-[12px] uppercase tracking-widest text-press-ink hover:bg-press-hover disabled:opacity-60"
+            className="rounded-desk bg-press px-3 py-1.5 font-mono text-[11.5px] font-semibold uppercase tracking-[0.08em] text-press-ink transition-colors duration-[160ms] ease-desk hover:bg-press-hover disabled:opacity-60"
           >
             {exporting ? "Exporting…" : "Export Word"}
           </button>
-          <span className="h-5 w-px bg-line" aria-hidden />
+          <span className="h-4 w-px bg-line" aria-hidden />
           <MastheadSettingsButton />
           <Link href="/pdf" className="btn-quiet" title="Edit an existing PDF in place">
             Bench
@@ -901,16 +906,112 @@ export function StudioShell() {
           <SoundControl />
           <MastheadThemeButton />
         </div>
+
+        {/* Compact mobile bar (<900px) — single 52px row instead of 4 wrapped lines */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 min-[900px]:hidden">
+          <SoundControl />
+          <DropdownMenu.Root modal={false}>
+            <DropdownMenu.Trigger asChild>
+              <button type="button" className="btn-ghost" aria-label="Studio menu">
+                Menu
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={6}
+                className="z-[60] min-w-[210px] rounded-menu border border-line bg-tray p-1.5 text-[13px] shadow-[var(--elev-m)]"
+              >
+                <DropdownMenu.Item
+                  onSelect={() => setPaletteOpen(true)}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Commands &amp; templates…
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => void doOpen()}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Open file…
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={saveProject}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Save project
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={newDocument}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  New document
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => setVersionsOpen(true)}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  {savedStamp ? `History (saved ${savedStamp})` : "Version history"}
+                </DropdownMenu.Item>
+                <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Item
+                  onSelect={doExportPdf}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Print / Save PDF
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => useSettingsDrawer.getState().openDrawer()}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Settings
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => router.push("/pdf")}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  PDF Bench
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={openReadAloud}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Read aloud (PaceReader)
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => setHelpOpen(true)}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Keyboard help
+                </DropdownMenu.Item>
+                <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Item
+                  onSelect={() => useUiStore.getState().toggleTheme()}
+                  className="cursor-pointer rounded-desk px-3 py-2 text-ink outline-none data-highlighted:bg-surface"
+                >
+                  Switch Day / Night
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+          <button
+            type="button"
+            onClick={doExportDocx}
+            disabled={exporting}
+            className="rounded-desk bg-press px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.07em] text-press-ink transition-colors duration-[160ms] ease-desk hover:bg-press-hover disabled:opacity-60"
+          >
+            {exporting ? "…" : "Export"}
+          </button>
+        </div>
       </header>
 
       {/* the desk: source galley left, draggable split handle, the stone right */}
       <main
         ref={deskRef}
-        className="grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(280px,var(--df-split,42%))_1px_1fr]"
+        className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] min-[900px]:grid-cols-[minmax(280px,var(--df-split,42%))_1px_minmax(0,1fr)]"
         style={{ "--df-split": `${splitPct}%` } as CSSProperties}
         data-desk=""
       >
-        <section aria-label="Source" data-chrome="" className="flex min-h-0 flex-col">
+        <section aria-label="Source" data-chrome="" className="flex min-h-0 min-w-0 flex-col">
           <FormatToolbar view={view} onSymbols={() => setSymbolsOpen(true)} />
           <FindBar
             view={view}
@@ -944,7 +1045,7 @@ export function StudioShell() {
             }
           }}
         />
-        <section aria-label="Preview" className="relative min-h-0">
+        <section aria-label="Preview" className="relative min-h-0 min-w-0">
           <PreviewDeck controllerRef={controllerRef} onRendered={onRendered} />
           <EmptyState
             onWrite={() => {
@@ -963,8 +1064,9 @@ export function StudioShell() {
       {/* the wire ticker */}
       <footer
         data-chrome=""
-        className="flex items-center gap-4 border-t border-rule bg-surface px-4 py-1 font-mono text-xs text-ink-2"
+        className="flex items-center gap-3 border-t border-line bg-surface px-3 py-1 font-mono text-xs text-ink-2 min-[900px]:gap-4 min-[900px]:px-4"
       >
+        <MobileTabs />
         <PageStatus />
         <button
           type="button"
@@ -976,7 +1078,6 @@ export function StudioShell() {
         </button>
         <LintBadge expanded={lintOpen} onClick={() => setLintOpen((o) => !o)} />
         <WritingMeter />
-        <MobileTabs />
         <div className="ml-auto">
           <FooterZoom onStep={zoom} onFit={zoomFit} />
         </div>

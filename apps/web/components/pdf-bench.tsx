@@ -41,6 +41,7 @@ import { ToastRack } from "@/components/find-bar";
 import { downloadBlob } from "@/lib/exports";
 import { toast } from "@/lib/find";
 import { stashReadPayload } from "@/lib/read-handoff";
+import { useUiStore } from "@/lib/store";
 import { SoundControl } from "./sound-control";
 import { ZoomCluster } from "./zoom-cluster";
 
@@ -500,7 +501,7 @@ const BENCH_CSS = `
 @keyframes pe-proof-in { from { opacity: 0; transform: translateY(5px); } }
 @keyframes pe-fade { from { opacity: 0; } }
 @keyframes pe-modal-in { from { translate: -50% calc(-50% + 8px); scale: 0.99; opacity: 0; } to { translate: -50% -50%; scale: 1; } }
-#peBar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background-image: var(--grain); background-color: var(--bg2); flex-wrap: wrap; }
+#peBar { display: flex; align-items: center; gap: 6px; padding: 6px 14px; border-bottom: 1px solid var(--line); background-image: var(--grain); background-color: var(--bg2); flex-wrap: wrap; }
 #peBar .grow { flex: 1; }
 .pe-name { font-weight: 600; color: var(--tx); margin-left: 4px; font-size: 13px; }
 .pe-meta { color: var(--tx3); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -545,7 +546,7 @@ const BENCH_CSS = `
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
 const CANCEL_BTN = `inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-desk border border-line bg-tray px-3 text-[13px] text-ink transition-colors duration-[160ms] ease-out hover:border-rule active:translate-y-[0.5px] ${FOCUS_RING}`;
-const CONFIRM_BTN = `inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-desk border border-press-hover bg-press px-3 text-[13px] font-semibold text-press-ink transition-colors duration-[160ms] ease-out hover:bg-press-hover active:translate-y-[0.5px] ${FOCUS_RING}`;
+const CONFIRM_BTN = `inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-desk bg-press px-3.5 text-[13px] font-semibold text-press-ink transition-colors duration-[160ms] ease-out hover:bg-press-hover active:translate-y-[0.5px] ${FOCUS_RING}`;
 
 const BenchStyles = memo(function BenchStyles() {
   return <style>{BENCH_CSS}</style>;
@@ -565,6 +566,16 @@ export function PdfBench() {
   const [exporting, setExporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [confirmBox, setConfirmBox] = useState<{ title: string; body: string } | null>(null);
+  const theme = useUiStore((s) => s.theme);
+  const toggleTheme = useUiStore((s) => s.toggleTheme);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("docforge.ui.theme") === "dark") {
+        useUiStore.setState({ theme: "dark" });
+      }
+    } catch {}
+  }, []);
 
   /* adopt the singleton chrome; hold the classic pdf-mode body class the
      package's document-level keydown handler keys off */
@@ -717,24 +728,54 @@ export function PdfBench() {
     <div className="flex min-h-0 flex-1 flex-col" data-shell="">
       <BenchStyles />
 
-      {/* nameplate masthead — Back-to-studio, the wordmark, the bench kicker */}
+      {/* cohesive single-hairline masthead matching / and /studio */}
       <header
         data-chrome=""
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-4 border-double border-rule bg-desk px-4 py-2"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-desk px-4 py-2"
       >
         <Link
-          href="/studio"
-          className="btn-ghost"
-          onClick={(e) => {
-            e.preventDefault();
-            void backToStudio();
-          }}
+          href="/"
+          className="inline-flex shrink-0 items-center gap-2 font-display text-[19px] font-bold tracking-tight text-ink"
         >
-          ← Studio
+          <span className="h-[7px] w-[7px] rounded-full bg-press" aria-hidden="true" />
+          DocForge
         </Link>
-        <span className="font-display text-xl font-bold tracking-tight text-ink">DocForge</span>
-        <span className="border-l border-line pl-3 font-mono text-xs text-ink-2">PDF bench</span>
+        <nav
+          aria-label="Workspace routes"
+          className="hidden items-center gap-1 border-l border-line pl-3 sm:flex"
+        >
+          <Link
+            href="/studio"
+            className="btn-quiet"
+            onClick={(e) => {
+              e.preventDefault();
+              void backToStudio();
+            }}
+          >
+            Studio
+          </Link>
+          <span
+            aria-current="page"
+            className="rounded-desk px-2 py-1 text-[12.5px] font-medium text-ink"
+          >
+            PDF Bench
+          </span>
+          <Link href="/read" className="btn-quiet">
+            PaceReader
+          </Link>
+        </nav>
+        <span className="border-l border-line pl-3 font-mono text-xs text-ink-2 sm:hidden">
+          PDF Bench
+        </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className="btn-quiet hidden sm:inline-flex"
+            aria-pressed={theme === "dark"}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? "Day desk" : "Night shift"}
+          </button>
           <SoundControl />
           <button
             type="button"
@@ -742,7 +783,7 @@ export function PdfBench() {
             disabled={phase === "opening"}
             onClick={() => fileInput.current?.click()}
           >
-            {phase === "opening" ? "Opening…" : "Open PDF…"}
+            {phase === "opening" ? "Opening…" : "Open PDF"}
           </button>
           {phase === "open" && (
             <>
@@ -777,7 +818,7 @@ export function PdfBench() {
                 onClick={doExport}
                 disabled={exporting}
                 title="Download the edited PDF — original layout untouched underneath"
-                className="border border-rule bg-press px-3 py-1.5 font-mono text-[12px] uppercase tracking-widest text-press-ink hover:bg-press-hover disabled:opacity-60"
+                className="rounded-desk bg-press px-3 py-1.5 font-mono text-[11.5px] font-semibold uppercase tracking-[0.08em] text-press-ink transition-colors duration-[160ms] ease-desk hover:bg-press-hover disabled:opacity-60"
               >
                 {exporting ? "Exporting…" : "Export PDF"}
               </button>
@@ -788,43 +829,98 @@ export function PdfBench() {
 
       {phase === "open" ? <PageToolbar onReopened={() => setPhase("open")} /> : null}
 
-      {/* the bench floor: singleton chrome when a proof is open, else the invitation */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* the bench floor: singleton chrome when a proof is open, else the calm proofing folio */}
+      <div className="relative flex min-h-0 flex-1 flex-col bg-stone">
         <div
           ref={holder}
           className="min-h-0 flex-1 flex-col"
           style={{ display: phase === "open" ? "flex" : "none" }}
         />
         {phase !== "open" && (
-          <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6">
+          <main className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 py-10">
             {phase === "opening" ? (
-              <p className="font-mono text-sm text-ink-3" role="status">
+              <p className="font-mono text-sm text-ink-2" role="status">
                 reading the PDF — a large file can take a few seconds…
               </p>
             ) : (
-              <>
-                <div className="max-w-md border-2 border-dashed border-rule px-8 py-10 text-center">
-                  <h1 className="font-display text-[22px] italic text-ink-2">The proofing bench</h1>
-                  <p className="mt-3 text-[13px] leading-6 text-ink-2">
-                    Open a PDF and edit it in place — rewrite printed lines, add text, cover or
-                    highlight content, place images. The export keeps the original layout untouched
-                    underneath.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn-ghost mt-5"
-                    onClick={() => fileInput.current?.click()}
+              <div className="w-full max-w-[600px]">
+                <section className="flex flex-col items-center rounded-[3px] border border-line bg-tray px-8 py-12 text-center shadow-[var(--elev-m)] sm:px-12">
+                  {/* Minimal A4 sheet emblem */}
+                  <div
+                    aria-hidden="true"
+                    className="mb-6 flex h-16 w-12 flex-col justify-between rounded-[2px] border border-rule/45 bg-desk p-2 shadow-sm"
                   >
-                    Open a PDF…
-                  </button>
-                  <p className="mt-4 font-mono text-xs text-ink-3">
-                    or drop one anywhere on this page
+                    <div className="flex flex-col gap-1.5">
+                      <span className="h-[2px] w-full bg-press/85" />
+                      <span className="h-[1.5px] w-4/5 bg-ink-3/60" />
+                      <span className="h-[1.5px] w-full bg-ink-3/40" />
+                      <span className="h-[1.5px] w-2/3 bg-ink-3/40" />
+                    </div>
+                    <span className="h-[1.5px] w-1/3 self-end bg-ink-3/40" />
+                  </div>
+
+                  <h1 className="font-display text-[clamp(28px,4vw,38px)] font-normal leading-[1.08] tracking-[-0.02em] text-ink">
+                    Edit a PDF in place.
+                  </h1>
+                  <p className="mt-3 max-w-[44ch] text-[14px] leading-[1.65] text-ink-2">
+                    Rewrite printed lines, add annotations, cover or highlight sections, and place
+                    images directly over the original page — locally, with zero uploads.
                   </p>
+                  <div className="mt-7 flex flex-wrap items-center justify-center gap-4">
+                    <button
+                      type="button"
+                      className="rounded-desk bg-press px-6 py-2.5 text-[13.5px] font-semibold text-press-ink transition-colors duration-[160ms] ease-desk hover:bg-press-hover"
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      Open PDF
+                    </button>
+                    <Link
+                      href="/read"
+                      className="border-b border-rule pb-0.5 text-[13.5px] text-ink-2 transition-colors hover:border-ink hover:text-ink"
+                    >
+                      Or read a PDF aloud →
+                    </Link>
+                  </div>
+                  <p className="mt-5 font-mono text-[11px] text-ink-3">
+                    or drop a PDF anywhere on this window
+                  </p>
+                </section>
+
+                <div className="mt-6 grid grid-cols-1 gap-4 border-t border-line pt-5 text-center sm:grid-cols-3 sm:divide-x sm:divide-line">
+                  <div className="px-2">
+                    <p className="font-mono text-[10.5px] uppercase tracking-[0.09em] text-ink-3">
+                      Original fonts
+                    </p>
+                    <p className="mt-1 text-[12.5px] text-ink-2">Keep printed layout intact</p>
+                  </div>
+                  <div className="px-2">
+                    <p className="font-mono text-[10.5px] uppercase tracking-[0.09em] text-ink-3">
+                      Page tools
+                    </p>
+                    <p className="mt-1 text-[12.5px] text-ink-2">Rotate, merge &amp; split</p>
+                  </div>
+                  <div className="px-2">
+                    <p className="font-mono text-[10.5px] uppercase tracking-[0.09em] text-ink-3">
+                      Private
+                    </p>
+                    <p className="mt-1 text-[12.5px] text-ink-2">Processed in this browser</p>
+                  </div>
                 </div>
-                <p className="font-mono text-xs text-ink-3">
-                  Need the text itself? The studio's Open converts a PDF to an editable document.
+                <p className="mt-5 text-center font-mono text-[11px] text-ink-3">
+                  Need editable text? Open a PDF in{" "}
+                  <Link
+                    href="/studio"
+                    className="underline underline-offset-2 hover:text-ink"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void backToStudio();
+                    }}
+                  >
+                    Studio
+                  </Link>{" "}
+                  to convert it into Markdown.
                 </p>
-              </>
+              </div>
             )}
           </main>
         )}

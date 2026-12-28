@@ -32,6 +32,7 @@ import {
   type OcrProgress,
 } from "@/lib/pdf-ocr";
 import { consumeReadPayload, stashStudioFromReader } from "@/lib/read-handoff";
+import { useUiStore } from "@/lib/store";
 
 const STORAGE_KEY = "docforge.paceReader.v1";
 
@@ -60,6 +61,16 @@ const NOTEBOOK_STYLE = {
 
 export function PaceReader() {
   const router = useRouter();
+  const theme = useUiStore((s) => s.theme);
+  const toggleTheme = useUiStore((s) => s.toggleTheme);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("docforge.ui.theme") === "dark") {
+        useUiStore.setState({ theme: "dark" });
+      }
+    } catch {}
+  }, []);
   const [docTitle, setDocTitle] = useState("Untitled");
   const [text, setText] = useState("");
   const [rawSource, setRawSource] = useState<string | null>(null);
@@ -710,39 +721,73 @@ export function PaceReader() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-desk" data-shell="">
-      {/* Copy Desk masthead */}
+      {/* Cohesive single-hairline masthead matching /, /studio, and /pdf */}
       <header
         data-chrome=""
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-4 border-double border-rule bg-desk px-4 py-2"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-desk px-3 py-2 sm:px-4"
       >
-        <Link href="/studio" className="btn-ghost">
-          ← Studio
-        </Link>
-        <Link href="/" className="font-display text-xl font-bold tracking-tight text-ink">
+        <Link
+          href="/"
+          className="inline-flex shrink-0 items-center gap-2 font-display text-[19px] font-bold tracking-tight text-ink"
+        >
+          <span className="h-[7px] w-[7px] rounded-full bg-press" aria-hidden="true" />
           DocForge
         </Link>
-        <span className="border-l border-line pl-3 font-mono text-xs text-ink-2">PaceReader</span>
+        <nav
+          aria-label="Workspace routes"
+          className="hidden items-center gap-1 border-l border-line pl-3 sm:flex"
+        >
+          <Link href="/studio" className="btn-quiet">
+            Studio
+          </Link>
+          <Link href="/pdf" className="btn-quiet">
+            PDF Bench
+          </Link>
+          <span
+            aria-current="page"
+            className="rounded-desk px-2 py-1 text-[12.5px] font-medium text-ink"
+          >
+            PaceReader
+          </span>
+        </nav>
+        <span className="border-l border-line pl-2.5 font-mono text-[11.5px] text-ink-2 sm:hidden">
+          PaceReader
+        </span>
         {docTitle !== "Untitled" ? (
-          <span className="max-w-48 truncate font-mono text-[11.5px] text-ink-3" title={docTitle}>
+          <span
+            className="hidden max-w-44 truncate font-mono text-[11.5px] text-ink-3 lg:inline"
+            title={docTitle}
+          >
             {docTitle}
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className="btn-quiet hidden sm:inline-flex"
+            aria-pressed={theme === "dark"}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? "Day desk" : "Night shift"}
+          </button>
           <SoundControl />
-          <Link href="/pdf" className="btn-quiet">
-            Bench
-          </Link>
           <button
             type="button"
             className="btn-ghost disabled:opacity-60"
             disabled={extracting}
             onClick={() => fileInputRef.current?.click()}
           >
-            {extracting ? "Reading file…" : "Open PDF / photo…"}
+            {extracting ? (
+              "Reading…"
+            ) : (
+              <>
+                Open<span className="hidden sm:inline"> file</span>
+              </>
+            )}
           </button>
           <button
             type="button"
-            className="btn-tray border border-line disabled:opacity-50"
+            className={`btn-ghost disabled:opacity-45 ${text.trim() ? "" : "hidden sm:inline-flex"}`}
             disabled={!text.trim()}
             onClick={sendToStudio}
             title="Open this transcript as an editable DocForge document"
@@ -752,42 +797,44 @@ export function PaceReader() {
         </div>
       </header>
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
-        <div className="mx-auto flex w-full max-w-[880px] flex-col gap-4 pb-10">
+      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:py-8">
+        <div className="mx-auto flex w-full max-w-[840px] flex-col gap-5 pb-12">
           {/* Upload + OCR bar */}
-          <section className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-line bg-surface px-4 py-2.5 text-[12px] text-ink-2">
+          <section className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line pb-4 text-[12.5px] text-ink-2">
             <button
               type="button"
-              className="btn-tray border border-rule font-mono text-[11px] uppercase tracking-wider text-ink"
+              className="btn-ghost border-rule/45 text-ink disabled:opacity-60"
               disabled={extracting}
               onClick={() => fileInputRef.current?.click()}
             >
-              Upload PDF / handwritten note
+              Upload PDF or note photo
             </button>
-            <label className="flex cursor-pointer items-center gap-1.5">
+            <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={forceOcr}
                 onChange={(e) => setForceOcr(e.target.checked)}
-                className="accent-[var(--pri)]"
+                className="h-3.5 w-3.5 accent-[var(--pri)]"
               />
-              <span>Force OCR (handwritten / scanned)</span>
+              <span>Handwritten / scanned OCR</span>
             </label>
             <label className="flex items-center gap-1.5">
-              <span className="font-mono text-[11px] text-ink-3">Pages</span>
+              <span className="font-mono text-[11px] uppercase tracking-wider text-ink-3">
+                Pages
+              </span>
               <input
                 type="text"
                 value={pageRange}
                 onChange={(e) => setPageRange(e.target.value)}
                 placeholder="all (e.g. 1-3)"
                 aria-label="PDF page range to read"
-                className="h-6 w-28 border border-line bg-tray px-2 font-mono text-[11.5px] text-ink placeholder:text-ink-3"
+                className="h-7 w-32 rounded-desk border border-line bg-tray px-2 font-mono text-[11.5px] text-ink placeholder:text-ink-3 focus:border-rule focus:outline-none"
               />
             </label>
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 sm:ml-auto">
               <button
                 type="button"
-                className="btn-quiet text-[11.5px]"
+                className="btn-quiet text-[12px]"
                 onClick={() => applyPreset("study")}
                 title="Slow pace (0.6x), speaks every symbol & indent, manual advance"
               >
@@ -798,7 +845,7 @@ export function PaceReader() {
               </span>
               <button
                 type="button"
-                className="btn-quiet text-[11.5px]"
+                className="btn-quiet text-[12px]"
                 onClick={() => applyPreset("prose")}
                 title="Natural pace (1.0x), continuous reading"
               >
@@ -867,18 +914,24 @@ export function PaceReader() {
             />
 
             {!activeLine ? (
-              <ol className="m-0 list-none p-0 font-display text-[15.5px] italic leading-[2.1rem] text-[#6d6859]">
+              <ol className="m-0 list-none p-0 font-display text-[14px] italic leading-[2.1rem] text-[#5e5a4d] sm:text-[15.5px]">
                 <li>
-                  <span className="mr-2 font-mono text-[13px] not-italic text-[#c9503e]">1.</span>
-                  Drop any PDF, handwritten scan/photo, or paste notes &amp; algorithms below
+                  <span className="mr-2 font-mono text-[12px] not-italic text-[#c8412c] sm:text-[13px]">
+                    1.
+                  </span>
+                  Upload a PDF or note photo, or paste below.
                 </li>
                 <li>
-                  <span className="mr-2 font-mono text-[13px] not-italic text-[#c9503e]">2.</span>
-                  Press Start — read one line at a time (symbols &amp; indent included) or smoothly
+                  <span className="mr-2 font-mono text-[12px] not-italic text-[#c8412c] sm:text-[13px]">
+                    2.
+                  </span>
+                  Press Start to read line by line with symbols.
                 </li>
                 <li>
-                  <span className="mr-2 font-mono text-[13px] not-italic text-[#c9503e]">3.</span>
-                  Press Next (→), Repeat (R), or Spell (S) to transcribe cleanly
+                  <span className="mr-2 font-mono text-[12px] not-italic text-[#c8412c] sm:text-[13px]">
+                    3.
+                  </span>
+                  Use Next (→), Repeat (R), or Spell (S).
                 </li>
               </ol>
             ) : (
@@ -925,7 +978,7 @@ export function PaceReader() {
                 type="button"
                 onClick={startSession}
                 disabled={extracting}
-                className="border border-rule bg-press px-6 py-2.5 font-mono text-[13px] font-semibold uppercase tracking-widest text-press-ink hover:bg-press-hover disabled:opacity-50"
+                className="rounded-desk bg-press px-7 py-2.5 font-mono text-[12.5px] font-semibold uppercase tracking-[0.1em] text-press-ink transition-colors duration-[160ms] ease-desk hover:bg-press-hover disabled:opacity-50"
               >
                 Start reading
               </button>
@@ -950,7 +1003,7 @@ export function PaceReader() {
                 <button
                   type="button"
                   onClick={goNext}
-                  className="min-h-11 border border-rule bg-press px-5 font-mono text-[12.5px] font-semibold uppercase tracking-widest text-press-ink hover:bg-press-hover"
+                  className="min-h-11 rounded-desk bg-press px-5 font-mono text-[12px] font-semibold uppercase tracking-[0.1em] text-press-ink transition-colors duration-[160ms] ease-desk hover:bg-press-hover"
                 >
                   Next →
                 </button>
@@ -1115,13 +1168,13 @@ export function PaceReader() {
                 placeholder={
                   "Paste pseudocode, algorithms, or study notes here — or upload a PDF / photo of handwritten notes above.\n\nEvery symbol gets spoken: A[mid] == key reads as “A open bracket mid close bracket double equals key”."
                 }
-                className="min-h-[210px] w-full resize-y border border-line bg-tray p-4 font-mono text-[13.5px] leading-[1.65] text-ink placeholder:text-ink-3 focus:border-rule focus:outline-none"
+                className="min-h-[210px] w-full resize-y rounded-[3px] border border-line bg-tray p-4 font-mono text-[13.5px] leading-[1.68] text-ink placeholder:text-ink-3 focus:border-rule focus:outline-none"
               />
             </section>
           ) : null}
 
           {/* Settings accordion */}
-          <section className="border border-line bg-surface">
+          <section className="rounded-[3px] border border-line bg-surface">
             <button
               type="button"
               aria-expanded={settingsOpen}

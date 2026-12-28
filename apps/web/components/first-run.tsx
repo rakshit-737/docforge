@@ -13,7 +13,9 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { type ReactNode, useEffect, useState } from "react";
 
 const BTN =
-  "border border-line bg-tray px-3 py-1 text-[12.5px] text-ink transition-colors duration-[160ms] ease-out hover:border-rule active:translate-y-[0.5px]";
+  "rounded-desk border border-line bg-tray px-3 py-1 text-[12.5px] text-ink transition-colors duration-[160ms] ease-out hover:border-rule active:translate-y-[0.5px]";
+const PRI_BTN =
+  "rounded-desk bg-press px-3.5 py-1 text-[12.5px] font-semibold text-press-ink transition-colors duration-[160ms] ease-out hover:bg-press-hover active:translate-y-[0.5px]";
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
@@ -87,9 +89,10 @@ export function FirstRun() {
         <Dialog.Content
           data-df-motion="rise"
           data-non-modal="true"
+          onOpenAutoFocus={(e) => e.preventDefault()}
           onInteractOutside={(e) => e.preventDefault()}
           onFocusOutside={(e) => e.preventDefault()}
-          className="fixed bottom-10 left-3 right-3 z-[60] mx-auto max-w-[360px] overflow-hidden rounded-modal bg-surface shadow-(--elev-l) outline-none sm:left-auto sm:right-4 sm:mx-0 sm:w-[360px]"
+          className="fixed bottom-12 left-3 right-3 z-[60] mx-auto max-w-[360px] overflow-hidden rounded-modal border border-line bg-surface shadow-(--elev-l) outline-none sm:bottom-11 sm:left-auto sm:right-4 sm:mx-0 sm:w-[360px]"
         >
           {/* one live wrapper: a step change reads out title, count and body */}
           <div aria-live="polite">
@@ -121,12 +124,12 @@ export function FirstRun() {
             )}
             {last ? (
               <Dialog.Close asChild>
-                <button type="button" className={BTN}>
+                <button type="button" className={PRI_BTN}>
                   Done
                 </button>
               </Dialog.Close>
             ) : (
-              <button type="button" className={BTN} onClick={() => setStep((s) => s + 1)}>
+              <button type="button" className={PRI_BTN} onClick={() => setStep((s) => s + 1)}>
                 Next
               </button>
             )}
