@@ -27,7 +27,7 @@
   --letter: "DocForge Montserrat", "DocForge Inter", sans-serif;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   /* the drawing's scale: 1 CSS px of the A4 page = 1 px at 96 dpi, scaled down to fit */
-  --pz: 0.48;
+  --pz: 0.47;
   --dw: 1320px;
   --dh: 1285px;
   --dim-fs: 26px;
@@ -50,7 +50,7 @@
   }
   @media (max-width: 1240px) {
     & {
-      --pz: 0.35;
+      --pz: 0.33;
     }
   }
   @media (max-height: 820px) {
